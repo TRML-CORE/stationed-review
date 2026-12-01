@@ -124,7 +124,7 @@ def run_job(job, log=print, gh=None):
             if cfg["skip_devin_duplicates"]:
                 # Leave the review itself at least 30 minutes before the deadline.
                 wait_s = max(0, min(600, ctx["deadline"] - time.time() - 1800))
-                log(f"devin review: {devin.wait(gh, job['head_sha'], appear_s=min(120, wait_s), total_s=wait_s)}")
+                log(f"devin review: {devin.wait(gh, job['head_sha'], job['number'], appear_s=min(120, wait_s), total_s=wait_s)}")
                 ctx["external"] = devin.findings(gh, job["number"])
             result = engine.review(ctx, cfg, workdir, log)
             meta = {"run_id": run_id, "engine": "stationed-review", "model": cfg["model"], "effort": cfg["effort"],

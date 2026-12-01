@@ -60,6 +60,9 @@ class GitHub:
     def check_runs(self, sha):
         return self.call("GET", self.repo_path(f"/commits/{sha}/check-runs?per_page=100")).get("check_runs", [])
 
+    def pr_reviews(self, number):
+        return self.call("GET", self.repo_path(f"/pulls/{number}/reviews?per_page=100"))
+
     def statuses(self, sha):
         return self.call("GET", self.repo_path(f"/commits/{sha}/status?per_page=100")).get("statuses", [])
 

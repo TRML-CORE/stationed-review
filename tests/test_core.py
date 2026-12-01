@@ -300,6 +300,14 @@ class Devin(unittest.TestCase):
                 return [{"context": "Vercel", "state": "pending"},
                         {"context": "Devin Review", "state": "success" if self.n > 1 else "pending"}]
         self.assertEqual(devin.wait(Status(), "s", sleep=lambda s: None), "completed")
+
+        class Reviewed(Never):
+            def pr_reviews(self, number):
+                return [{"user": {"login": "devin-ai-integration[bot]"}, "commit_id": "old"},
+                        {"user": {"login": "devin-ai-integration[bot]"}, "commit_id": "s"}]
+        self.assertEqual(devin.wait(Reviewed(), "s", 7, sleep=lambda s: None), "completed")
+        t = iter(range(0, 1000, 30))
+        self.assertIsNone(devin.wait(Reviewed(), "new", 7, sleep=lambda s: None, clock=lambda: next(t)))
         t = iter(range(0, 1000, 30))
         self.assertIsNone(devin.wait(Never(), "s", sleep=lambda s: None, clock=lambda: next(t)))
 

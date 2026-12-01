@@ -11,9 +11,12 @@ def is_devin_check(run):
     return "devin" in app.lower() and run.get("name", "").lower().startswith("devin review")
 
 
-def devin_runs(gh, sha):
-    """Devin Review on `sha` as [{"status": ...}], from a check run or a commit status (it reports as either)."""
+def devin_runs(gh, sha, number=None):
+    """Devin Review on `sha` as [{"status": ...}]: a check run, a commit status, or a review it posted on `sha`."""
     runs = [r for r in gh.check_runs(sha) if is_devin_check(r)]
+    if number is not None and any((r.get("user") or {}).get("login", "").startswith(BOT) and r.get("commit_id") == sha
+                                  for r in gh.pr_reviews(number)):
+        runs.append({"status": "completed"})
     try:
         statuses = gh.statuses(sha)
     except GitHubError:  # token without the statuses permission: rely on check runs alone
@@ -23,11 +26,11 @@ def devin_runs(gh, sha):
     return runs
 
 
-def wait(gh, sha, appear_s=120, total_s=600, poll_s=20, sleep=time.sleep, clock=time.monotonic):
+def wait(gh, sha, number=None, appear_s=120, total_s=600, poll_s=20, sleep=time.sleep, clock=time.monotonic):
     """Wait for Devin Review on `sha` to complete. Returns its state, or None if it never ran."""
     start = clock()
     while True:
-        runs = devin_runs(gh, sha)
+        runs = devin_runs(gh, sha, number)
         if runs and all(r.get("status") == "completed" for r in runs):
             return "completed"
         elapsed = clock() - start
