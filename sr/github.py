@@ -60,6 +60,9 @@ class GitHub:
     def check_runs(self, sha):
         return self.call("GET", self.repo_path(f"/commits/{sha}/check-runs?per_page=100")).get("check_runs", [])
 
+    def statuses(self, sha):
+        return self.call("GET", self.repo_path(f"/commits/{sha}/status?per_page=100")).get("statuses", [])
+
     def upsert_comment(self, number, marker, body, comment_id=None):
         if comment_id:
             return self.call("PATCH", self.repo_path(f"/issues/comments/{comment_id}"), {"body": body})

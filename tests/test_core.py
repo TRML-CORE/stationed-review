@@ -278,6 +278,8 @@ class Devin(unittest.TestCase):
                 self.n += 1
                 st = "completed" if self.n > 2 else "in_progress"
                 return [{"name": "Devin Review", "status": st, "app": {"slug": "devin-ai-integration"}}]
+            def statuses(self, sha):
+                return []
         g = G()
         fs = devin.findings(g, 1)
         self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse"}])
@@ -286,6 +288,18 @@ class Devin(unittest.TestCase):
         class Never:
             def check_runs(self, sha):
                 return []
+            def statuses(self, sha):
+                return []
+        t = iter(range(0, 1000, 30))
+        self.assertIsNone(devin.wait(Never(), "s", sleep=lambda s: None, clock=lambda: next(t)))
+
+        class Status(Never):
+            n = 0
+            def statuses(self, sha):
+                self.n += 1
+                return [{"context": "Vercel", "state": "pending"},
+                        {"context": "Devin Review", "state": "success" if self.n > 1 else "pending"}]
+        self.assertEqual(devin.wait(Status(), "s", sleep=lambda s: None), "completed")
         t = iter(range(0, 1000, 30))
         self.assertIsNone(devin.wait(Never(), "s", sleep=lambda s: None, clock=lambda: next(t)))
 
