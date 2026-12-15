@@ -171,7 +171,7 @@ def _run_job(job, log, gh, rec, st=None):
                 gh.check(check_id, status="completed", conclusion="skipped",
                          output={"title": "Superseded", "summary": "A newer commit will be reviewed."})
                 return "superseded"
-            post.publish(gh, job["number"], job["head_sha"], check_id, result, prior, sticky_id, cfg, meta)
+            post.publish(gh, job["number"], job["head_sha"], check_id, result, prior, sticky_id, cfg, meta, rec)
             log(f"posted: {len(result['new'])} new, {len(result['fixed'])} fixed, {len(result['refuted'])} refuted")
             return "posted"
     except Exception as e:  # noqa: BLE001 - always close the check

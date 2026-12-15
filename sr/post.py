@@ -152,7 +152,7 @@ def annotations(findings):
     return out
 
 
-def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cfg, meta):
+def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cfg, meta, rec=None):
     """Post the run. Returns the new state."""
     run_id = meta["run_id"]
     mode = cfg["mode"]
@@ -208,6 +208,8 @@ def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cf
                        "cost_usd": meta.get("cost_usd"), "duration_s": meta["duration_s"]})
     body = summary_body(result, st, meta, sensitive=sensitive)
     gh.upsert_comment(pr_number, state.STICKY, body, sticky_id)
+    if rec is not None:
+        rec["published"] = True  # the sticky marks this commit reviewed, even if the check update below fails
 
     c = counts(st["findings"])
     concl = process.conclusion(cfg["check_policy"], st["findings"])

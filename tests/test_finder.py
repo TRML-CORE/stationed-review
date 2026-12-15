@@ -196,6 +196,15 @@ class FinderTopology(unittest.TestCase):
         self.assertTrue(any(m["step"] == "plan" for m in metas))
         self.assertTrue(any(m["step"].startswith("blind_spot:") for m in metas))
 
+    def test_all_passes_skipped_at_deadline_fails_instead_of_publishing(self):
+        diff = make_file_diff("src/a.py", 40)
+        cfg = config.load("effort: quick\nplanner_model: ''\n")
+        ctx = make_ctx(diff, deadline=time.time() + 600)
+        with mock.patch.object(models, "run") as run:
+            with self.assertRaises(engine.claude.ClaudeError):
+                engine.find(ctx, cfg, ".", log=lambda *_: None)
+        run.assert_not_called()
+
     def test_multi_model_merges_and_dedupes_before_verify(self):
         diff = make_file_diff("src/a.py", 40)
         cfg = config.load("finder_models: [opus, codex:gpt-5.4]\nplanner_model: ''\nblind_spot: false\n")

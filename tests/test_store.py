@@ -313,3 +313,10 @@ class SupersededJob(unittest.TestCase):
         tables = [c.args[0] for c in st.insert.call_args_list]
         self.assertNotIn("findings", tables)
         st.update.assert_not_called()
+
+    def test_published_review_saves_findings_even_if_the_check_update_failed(self):
+        st = mock.Mock()
+        st.safe.side_effect = lambda what, fn, *a, **kw: fn(*a)
+        st.insert.return_value = [{"id": 1}]
+        store.record_job(st, JOB, "failed", {"started": 1.0, "run_id": "r", "result": result(), "published": True})
+        self.assertIn("findings", [c.args[0] for c in st.insert.call_args_list])
