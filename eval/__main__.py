@@ -70,7 +70,6 @@ def main(argv=None):
             page_size=a.page_size,
             repo_dirs=_parse_repo_dirs(a.repo_dir),
             log=lambda m: print(m, file=sys.stderr),
-            jobs=a.jobs,
         )
         print(json.dumps(info, indent=2))
         return
