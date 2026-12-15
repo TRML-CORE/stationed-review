@@ -309,6 +309,8 @@ def find(ctx, cfg, repo_dir, log):
         step = f"find:{c['id']}:{lens}" if len(finder_models) == 1 else f"find:{c['id']}:{lens}:{model_spec}"
         if budget.exceeded():
             return c["id"], lens, step, None, {"skipped": "budget"}, "skipped: budget exceeded"
+        if remaining(ctx, 120, reserve=900) < 120:
+            return c["id"], lens, step, None, {"skipped": "deadline"}, "skipped: job deadline"
         try:
             data, meta = models.run(
                 find_prompt(lens, ctx, chunk_obj=c, files_to_read=files_to_read),
