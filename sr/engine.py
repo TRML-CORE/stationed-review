@@ -35,6 +35,10 @@ PROOF_HINT_RE = re.compile(
 WORD_RE = re.compile(r"[a-z0-9_]{3,}")
 
 
+# Finder passes stop launching at this share of max_cost_usd, so verification keeps the rest.
+FIND_SHARE = 0.7
+
+
 class Budget:
     """Thread-safe cost tracker that stops launching new passes once max_cost_usd is reached."""
 
@@ -54,11 +58,11 @@ class Budget:
             with self._lock:
                 self._spent += float(cost)
 
-    def exceeded(self):
+    def exceeded(self, share=1.0):
         if self.max_cost_usd is None:
             return False
         with self._lock:
-            return self._spent >= self.max_cost_usd
+            return self._spent >= self.max_cost_usd * share
 
 
 def prompt_text(name):
@@ -313,7 +317,7 @@ def find(ctx, cfg, repo_dir, log):
     def run_specialist(task):
         c, lens, model_spec, files_to_read = task
         step = f"find:{c['id']}:{lens}" if len(finder_models) == 1 else f"find:{c['id']}:{lens}:{model_spec}"
-        if budget.exceeded():
+        if budget.exceeded(FIND_SHARE):
             return c["id"], lens, step, None, {"skipped": "budget"}, "skipped: budget exceeded"
         if remaining(ctx, 120, reserve=900) < 120:
             return c["id"], lens, step, None, {"skipped": "deadline"}, "skipped: job deadline"
@@ -363,12 +367,12 @@ def find(ctx, cfg, repo_dir, log):
         # Publishing an empty review would mark the commit reviewed and stop retries.
         raise claude.ClaudeError("every finder pass was skipped: " + results[0][5])
 
-    if cfg.get("blind_spot", True) and not plan.is_tiny(chunks, cfg) and not budget.exceeded():
+    if cfg.get("blind_spot", True) and not plan.is_tiny(chunks, cfg) and not budget.exceeded(FIND_SHARE):
         primary = finder_models[0]
 
         def run_blind_spot(c):
             step = f"blind_spot:{c['id']}"
-            if budget.exceeded():
+            if budget.exceeded(FIND_SHARE):
                 return step, None, {"skipped": "budget"}, "skipped: budget exceeded"
             try:
                 data, meta = models.run(
