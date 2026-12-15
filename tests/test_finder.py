@@ -137,6 +137,7 @@ class ModelsAndCodex(unittest.TestCase):
         def fake_subproc(cmd, **kw):
             self.assertIn("exec", cmd)
             self.assertIn("read-only", cmd)
+            self.assertIn("project_doc_max_bytes=0", cmd)
             out_idx = cmd.index("--output-last-message") + 1
             Path(cmd[out_idx]).write_text(json.dumps({"overview": "ok", "sections": [], "findings": []}))
             jsonl = "\n".join([
