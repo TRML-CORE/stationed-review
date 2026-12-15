@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import re
+from urllib.parse import quote
 
 from . import detectors, devin, process, store
 from .github import GitHub, GitHubError
@@ -146,7 +147,7 @@ def anchor_present(gh, path, ref, anchor, cache):
         return None
     if path not in cache:
         try:
-            data = gh.call("GET", gh.repo_path(f"/contents/{path}?ref={ref}"))
+            data = gh.call("GET", gh.repo_path(f"/contents/{quote(path)}?ref={quote(ref, safe='')}"))
             cache[path] = base64.b64decode(data["content"]).decode(errors="replace") if data.get("content") else None
         except GitHubError as e:
             cache[path] = "" if "-> 404" in str(e) else None
@@ -186,8 +187,9 @@ def sync_pr(st, gh, repo, number, log=print):
     by_comment = {t["comments"]["nodes"][0].get("databaseId"): t for t in threads}
     by_fp = {stationed_fp(t["comments"]["nodes"][0].get("body")): t for t in threads
              if source(t["comments"]["nodes"][0]) == "stationed"}
-    st.safe("feedback", st.insert, "feedback", feedback_rows(repo, number, threads), "external_id", True)
-    st.safe("devin threads", st.insert, "devin_findings", devin_thread_rows(repo, number, threads), "comment_id")
+    # Unguarded: a failed write must stop the sync before the PR is marked merged, so the next run retries it.
+    st.insert("feedback", feedback_rows(repo, number, threads), "external_id", True)
+    st.insert("devin_findings", devin_thread_rows(repo, number, threads), "comment_id")
     for fp, t in by_fp.items():
         st.update("findings", {"repo": repo, "pr": number, "fp": fp},
                   {"comment_id": t["comments"]["nodes"][0].get("databaseId"),
@@ -232,7 +234,8 @@ def sync_pr(st, gh, repo, number, log=print):
 
 
 def sync_all(st, token, log=print, github=GitHub):
-    prs = st.select("prs", {"state": "open", "order": "last_review_at.desc"}, limit=MAX_PRS)
+    # Least recently synced first, so PRs beyond MAX_PRS rotate in instead of starving.
+    prs = st.select("prs", {"state": "open", "order": "synced_at.asc.nullsfirst"}, limit=MAX_PRS)
     clients = {}
     for p in prs:
         gh = clients.setdefault(p["repo"], github(token, p["repo"]))
