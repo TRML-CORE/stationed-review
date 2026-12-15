@@ -53,6 +53,22 @@ class VerifyConfig(unittest.TestCase):
 
 
 class Votes(unittest.TestCase):
+    def test_failed_pass_counts_as_unverified_vote(self):
+        cs = [cand(id="c1")]
+        agg = engine.aggregate_votes(cs, [{"c1": ev("confirmed", "ran", command="pytest", output="FAIL")}], total=2)
+        self.assertEqual(agg["c1"]["verdict"], "unverified")
+
+    def test_counterexample_needs_affirmative_native_replay(self):
+        v = engine.normalize_verdict(dict(ev("confirmed", "counterexample_replayed", output="lean: x=1 fails"), id="c1"))
+        self.assertEqual(v["verdict"], "unverified")
+
+    def test_rejected_evidence_undoes_severity_upgrade(self):
+        c = engine.apply_verdicts([cand(id="c1")], {"c1": ev("confirmed", "traced", severity="severe")})[0]
+        self.assertEqual(c["severity"], "severe")
+        with mock.patch.object(engine.gitctx, "show", return_value=None):
+            out = engine.check_evidence([c], ".", "HEAD")[0]
+        self.assertEqual((out["severity"], out["verified"]), ("non_severe", None))
+
     def test_majority_required_to_confirm(self):
         cs = [cand(id="c1")]
         # 1 of 2 confirmed -> unverified
