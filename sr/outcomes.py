@@ -103,9 +103,10 @@ def devin_thread_rows(repo, pr, threads):
         if source(root) != "devin":
             continue
         head = devin.first_line(root.get("body"))
-        end = root.get("line") or root.get("originalLine")
+        # originalLine/originalStartLine are in originalCommit's coordinates, which head_sha names.
+        end = root.get("originalLine") or root.get("line")
         rows.append({"repo": repo, "pr": pr, "head_sha": (root.get("originalCommit") or {}).get("oid"),
-                     "file": t.get("path"), "start_line": root.get("startLine") or root.get("originalStartLine") or end,
+                     "file": t.get("path"), "start_line": root.get("originalStartLine") or root.get("startLine") or end,
                      "end_line": end, "title": head.strip("*# 🔴🟡🟢")[:300], "severity": devin.severity(head),
                      "comment_id": root.get("databaseId"), "thread_resolved": bool(t.get("isResolved")),
                      "outdated": bool(t.get("isOutdated")), "updated_at": store.now_iso()})

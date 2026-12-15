@@ -153,8 +153,11 @@ def _run_job(job, log, gh, rec, st=None):
             if not chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"]):
                 summary = ("No changed files in diff." if not ctx["files"]
                            else "Only ignored, generated, lock or vendored files changed.")
-                gh.check(check_id, status="completed", conclusion="success",
-                         output={"title": "Nothing to review", "summary": summary})
+                human = post.needs_human_review(
+                    process.sensitive_files(ctx["files"], cfg.get("sensitive_paths") or []))
+                gh.check(check_id, status="completed", conclusion="neutral" if human else "success",
+                         output={"title": "Nothing to review",
+                                 "summary": f"{summary}\n\n**{human}**" if human else summary})
                 return "ignored"
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",

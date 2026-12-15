@@ -12,7 +12,7 @@ import argparse
 import json
 import sys
 
-from . import config, detectors, engine, gitctx, learn, outcomes, store
+from . import config, detectors, engine, gitctx, learn, models, outcomes, store
 from .run import build_context, run_job, validate
 
 
@@ -67,7 +67,8 @@ def main(argv=None):
         cfg["budget"]["max_turns"], cfg["budget"]["verify_max_turns"] = config.TURNS[a.effort]
         cfg["verify"]["votes"] = config.VOTES[a.effort]
     if a.model:
-        cfg["model"] = a.model
+        if models.parse_spec(a.model)[0] == "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
+            cfg["model"] = models.parse_spec(a.model)[1] or cfg["model"]
         cfg["finder_models"] = [a.model]
     if a.verify_model:
         cfg["verify_model"] = a.verify_model

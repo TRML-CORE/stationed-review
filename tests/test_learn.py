@@ -243,6 +243,19 @@ class LifecycleAndReplayGate(unittest.TestCase):
         out = learn.evaluate_lifecycle(st, rules, signals, now=NOW, log=lambda m: None)
         self.assertEqual(out["disabled"], [])
 
+    def test_supporters_older_than_the_lookback_still_count(self):
+        st = FakeStore({("GET", "feedback"): [{"external_id": "old", "author": "bob"}]})
+        rules = [{"id": 9, "repo": "o/r", "text": "In this repo, rule 9.", "status": "candidate",
+                  "evidence_for": 3, "evidence_against": 0, "evidence_prs": [10, 11],
+                  "feedback_ids": ["old", "x", "y"]}]
+        authors = learn.older_authors(st, rules, ONE_PERSON)
+        self.assertEqual(authors, {"old": "bob"})
+        self.assertIn("external_id=in.(%22old%22)", st.table("GET", "feedback")[0][1])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = learn.evaluate_lifecycle(st, rules, ONE_PERSON, now=NOW, log=lambda m: None,
+                                           eval_dir=Path(tmp) / "missing", authors=authors)
+        self.assertEqual(out["activated"], [9])
+
     def test_select_all_pages_past_the_row_cap(self):
         class Paged(FakeStore):
             def select(self, table, filters=None, columns="*", limit=None):

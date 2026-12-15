@@ -293,6 +293,19 @@ class FinderTopology(unittest.TestCase):
         self.assertIn("changes a", review["overview"])
         self.assertIn("changes b", review["overview"])
 
+    def test_same_section_title_in_two_chunks_keeps_both(self):
+        diff = make_file_diff("src/a.py", 40) + make_file_diff("lib/b.py", 40)
+        cfg = config.load("effort: quick\nplanner_model: ''\nblind_spot: false\nchunk_max_lines: 50\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            name = "src/a.py" if "src/a.py" in prompt.split("UNTRUSTED")[-1] else "lib/b.py"
+            return {"overview": "o", "sections": [{"title": "Validation", "files": [name]}],
+                    "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1, "model": model, "provider": "claude"}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            review, _ = engine.find(make_ctx(diff), cfg, ".", log=lambda *_: None)
+        self.assertEqual(sorted(s["files"][0] for s in review["sections"]), ["lib/b.py", "src/a.py"])
+
     def test_budget_stops_launching_new_passes_and_verify(self):
         diff = make_file_diff("src/a.py", 40)
         cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: true\nbudget: {max_cost_usd: 1.0}\n")
@@ -362,3 +375,65 @@ class CodexStrictSchema(unittest.TestCase):
         from sr import codex
         line = '{"type": "turn.completed", "usage": {"input_tokens": 1000000, "cached_input_tokens": 0, "output_tokens": 0}}'
         self.assertAlmostEqual(codex._parse_jsonl(line, "gpt-x")[1], codex.PRICES["default"][0])
+
+
+class ReplayModelFlag(unittest.TestCase):
+    def _cfg(self, model):
+        from unittest import mock
+        from sr import __main__ as cli
+        seen = {}
+        with mock.patch.object(cli.gitctx, "show", return_value=""), \
+                mock.patch.object(cli, "build_context", return_value={}), \
+                mock.patch.object(cli.engine, "review", side_effect=lambda ctx, cfg, *a, **k: seen.update(cfg) or {}), \
+                mock.patch("builtins.print"):
+            cli.main(["replay", "/tmp", "--base", "main", "--head", "h", "--model", model])
+        return seen
+
+    def test_codex_model_keeps_the_claude_fallback(self):
+        cfg = self._cfg("codex:gpt-5.4")
+        self.assertEqual(cfg["finder_models"], ["codex:gpt-5.4"])
+        self.assertEqual(cli_provider(cfg["model"]), "claude")
+
+    def test_claude_model_sets_the_fallback(self):
+        cfg = self._cfg("sonnet")
+        self.assertEqual(cfg["model"], "sonnet")
+
+
+def cli_provider(spec):
+    from sr import models
+    return models.parse_spec(spec)[0]
+
+
+class SkippedDiffKeepsHumanReview(unittest.TestCase):
+    def test_sensitive_generated_change_gets_its_warning(self):
+        from unittest import mock
+        from sr import run
+        checks = []
+
+        class GH:
+            def check(self, *a, **k):
+                checks.append(k)
+
+            def pr(self, n):
+                return {"head": {"sha": "a" * 40}, "title": "t", "body": ""}
+
+            def issue_comments(self, n):
+                return []
+
+        diff = ("diff --git a/.github/workflows/gen.lock b/.github/workflows/gen.lock\n"
+                "--- a/.github/workflows/gen.lock\n+++ b/.github/workflows/gen.lock\n@@ -0,0 +1 @@\n+x\n")
+        job = {"repo": "o/r", "number": 3, "head_sha": "a" * 40, "base_ref": "main", "check_run_id": 1,
+               "token": "t" * 30}
+        extra = [mock.patch.object(run, "resolve_base", return_value=("main", None))] \
+            if hasattr(run, "resolve_base") else []
+        for p in extra:
+            p.start()
+            self.addCleanup(p.stop)
+        with mock.patch.object(run, "fetch"), mock.patch.object(run.gitctx, "show", return_value=""), \
+                mock.patch.object(run, "build_context", return_value={
+                    "files": [".github/workflows/gen.lock"], "hunk_diff": "+x\n", "diff": diff,
+                    "since_sha": None, "rules": {}, "prior_open": []}):
+            self.assertEqual(run.run_job(job, log=lambda m: None, gh=GH(), st=None), "ignored")
+        done = checks[-1]
+        self.assertEqual(done["conclusion"], "neutral")
+        self.assertIn("Needs human review: .github/workflows/gen.lock", done["output"]["summary"])

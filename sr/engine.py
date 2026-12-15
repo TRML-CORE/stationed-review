@@ -26,7 +26,7 @@ KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved":
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
 FAILED_PROOF_RE = re.compile(r"\b(fail(?:ed|ure)?|sorry|inconclusive|did not prove)\b", re.I)
 ELSEWHERE_RE = re.compile(
-    r"\b(callers|other modules?|downstream|other files?|call\s+sites|everywhere\s+it'?s\s+called)\b", re.I)
+    r"\b(callers?|other modules?|downstream|other files?|call\s+sites?|everywhere\s+it'?s\s+called)\b", re.I)
 FILE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.[A-Za-z0-9_]+):(\d+)\b")
 PROOF_HINT_RE = re.compile(
     r"\b(pars(?:e|er|ing)|amount|money|price|currency|usd|number|numeric|decimal|float|"
@@ -359,9 +359,9 @@ def find(ctx, cfg, repo_dir, log):
             continue
         if data["overview"] and cid not in overviews:
             overviews[cid] = data["overview"]
-        for sec in data["sections"]:
-            if sec.get("title") not in section_titles:
-                section_titles.add(sec.get("title"))
+        for sec in data["sections"]:  # one per title within a chunk; other chunks' areas are separate changes
+            if (cid, sec.get("title")) not in section_titles:
+                section_titles.add((cid, sec.get("title")))
                 review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)
@@ -667,10 +667,11 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
             lo, hi = max(1, start - window), min(len(lines), end + window)
             ok = process.norm(f["anchor"]) in process.norm("\n".join(lines[lo - 1:hi]))
         verified = f.get("verified") if isinstance(f.get("verified"), dict) else None
-        # Unverified findings were already discounted; a native reproduction needs no caller citation.
-        if ok and verified and verified.get("kind") not in RAN_KINDS and ELSEWHERE_RE.search(
+        # Unverified findings were already discounted; a native reproduction (with its output) needs no caller citation.
+        reproduced = verified and verified.get("kind") in RAN_KINDS and str(verified.get("output") or "").strip()
+        if ok and verified and not reproduced and ELSEWHERE_RE.search(
                 f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
-            ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')} {f.get('evidence', '')}"
+            ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')}"  # the verifier's own citation
             caller_ok = False
             for path, line_s in FILE_LINE_RE.findall(ev_text):
                 line_n = int(line_s)
