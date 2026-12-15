@@ -52,6 +52,21 @@ class RecordReview(unittest.TestCase):
         self.assertEqual(rj.call_args_list[1].args[2], "failed")
         self.assertIsNone(rj.call_args_list[1].args[0])
 
+    def test_record_file_must_be_a_regular_file(self):
+        import os, tempfile
+        from unittest import mock
+        from sr import store
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "t.json")
+            open(target, "w").write('{"status": "posted", "rec": {"run_id": "x"}}')
+            link, fifo = os.path.join(d, "link.json"), os.path.join(d, "fifo")
+            os.symlink(target, link)
+            os.mkfifo(fifo)
+            with mock.patch.object(store, "record_job") as rj:
+                modal_app.record_review({}, link, environ={})
+                modal_app.record_review({}, fifo, environ={})
+        self.assertEqual([c.args[2] for c in rj.call_args_list], ["failed", "failed"])
+
     def test_redacts_new_supabase_secret_keys(self):
         from sr.redact import redact
         self.assertNotIn("sb_secret_", redact("key sb_secret_" + "a" * 30))

@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import random
+import stat
 import subprocess
 
 import modal
@@ -77,12 +78,22 @@ def start_broker(env, user="sr"):
     return broker
 
 
+RECORD_MAX = 8 * 1024 * 1024
+
+
 def record_review(job, path, environ=os.environ, log=print):
     """Store the job's record as root, so the `sr` user running the agent never holds the store key."""
     from sr import store as sr_store
     try:
-        with open(path) as fh:
-            data = json.load(fh)
+        # The `sr` user controls this path: never follow a link, block on a FIFO or read an unbounded file.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > RECORD_MAX:
+                raise ValueError("record is not a regular file under the size cap")
+            data = json.loads(fh.read(RECORD_MAX))
+        if not isinstance(data, dict):
+            raise ValueError("record is not an object")
     except (OSError, ValueError):
         data = {"status": "failed", "rec": {"error": "the review exited without a record"}}
     rec = data.get("rec") if isinstance(data.get("rec"), dict) else {}
