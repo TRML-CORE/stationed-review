@@ -359,6 +359,9 @@ def find(ctx, cfg, repo_dir, log):
 
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
+    if tasks and not launched:
+        # Publishing an empty review would mark the commit reviewed and stop retries.
+        raise claude.ClaudeError("every finder pass was skipped: " + results[0][5])
 
     if cfg.get("blind_spot", True) and not plan.is_tiny(chunks, cfg) and not budget.exceeded():
         primary = finder_models[0]
