@@ -346,7 +346,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors = []
+    errors, overviews, section_titles = [], {}, set()
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -357,14 +357,20 @@ def find(ctx, cfg, repo_dir, log):
                 errors.append(err)
         if not data:
             continue
-        if not review["overview"]:
-            review["overview"], review["sections"] = data["overview"], data["sections"]
+        if data["overview"] and cid not in overviews:
+            overviews[cid] = data["overview"]
+        for sec in data["sections"]:
+            if sec.get("title") not in section_titles:
+                section_titles.add(sec.get("title"))
+                review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)
             review["findings"].append(item)
             by_chunk[cid].append(item)
         _merge_prior(review["prior"], data["prior"])
 
+    # Each chunk's passes describe only that chunk: join their overviews so the summary covers the whole PR.
+    review["overview"] = "\n\n".join(overviews.values())
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
     if tasks and not launched:
