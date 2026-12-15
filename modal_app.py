@@ -64,6 +64,16 @@ def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blo
     return env
 
 
+def share_modal_socket(environ=os.environ):
+    """Let the `sr` user reach the container's Modal API socket (root-only by default) so sr-run can start
+    the verify Sandbox. Without it every verifier falls back to tracing."""
+    url = environ.get("MODAL_SERVER_URL", "")
+    if url.startswith("unix:"):
+        sock = "/" + url.split(":", 1)[1].lstrip("/")
+        subprocess.run(["chgrp", "sr", sock], check=False)
+        os.chmod(sock, 0o770)
+
+
 @app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
@@ -76,6 +86,7 @@ def review(job: dict):
     env.pop("SR_JOB_SECRET", None)
     env.pop("SR_GITHUB_TOKEN", None)
     pick_claude_token(env)
+    share_modal_socket()
     subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
                    cwd="/opt/stationed-review", env=env, check=False)
 
