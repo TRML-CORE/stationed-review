@@ -237,6 +237,25 @@ class FinderTopology(unittest.TestCase):
         kept = engine.scope_cleanup(fs, {"src/a.py"})
         self.assertEqual([f["title"] for f in kept], ["in scope", "preexisting severe", "broken caller"])
 
+    def test_finder_leaves_a_budget_share_for_verify(self):
+        diff = make_file_diff("src/a.py", 40)
+        cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: true\nbudget: {max_cost_usd: 1.0}\n")
+        calls = 0
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            nonlocal calls
+            calls += 1
+            return {"overview": "o", "sections": [], "findings": [make_finding()], "prior": []}, {
+                "cost_usd": 0.4, "turns": 5, "model": model, "provider": "claude"
+            }
+
+        with mock.patch.object(models, "run", side_effect=fake_run), \
+                mock.patch.object(engine, "verify", return_value=({}, [])) as mverify, \
+                mock.patch.object(engine.gitctx, "show", return_value=""):
+            engine.review(make_ctx(diff), cfg, ".", log=lambda *_: None)
+        self.assertEqual(calls, 2)
+        mverify.assert_called_once()
+
     def test_budget_stops_launching_new_passes_and_verify(self):
         diff = make_file_diff("src/a.py", 40)
         cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: true\nbudget: {max_cost_usd: 1.0}\n")
