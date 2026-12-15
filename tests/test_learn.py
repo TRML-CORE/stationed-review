@@ -243,6 +243,13 @@ class LifecycleAndReplayGate(unittest.TestCase):
         out = learn.evaluate_lifecycle(st, rules, signals, now=NOW, log=lambda m: None)
         self.assertEqual(out["disabled"], [])
 
+    def test_select_all_pages_past_the_row_cap(self):
+        class Paged(FakeStore):
+            def select(self, table, filters=None, columns="*", limit=None):
+                start = filters["offset"]
+                return [{"id": i} for i in range(start, min(start + limit, 5))]
+        self.assertEqual(len(learn.select_all(Paged(), "feedback", {}, page=2)), 5)
+
 
 class RunRepoAndBatching(unittest.TestCase):
     def test_batches_unprocessed_signals_and_preserves_human_edits(self):

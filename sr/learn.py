@@ -409,14 +409,25 @@ def _apply_batch_results(st, repo, rules, candidates, matches, neg_by_rule, now)
     return created
 
 
+def select_all(st, table, filters, columns="*", page=1000):
+    """Every matching row, paged past PostgREST's max-rows cap in a stable order."""
+    rows, offset = [], 0
+    while True:
+        chunk = st.select(table, dict(filters, order="id.asc", offset=offset), columns, page) or []
+        rows += chunk
+        if len(chunk) < page:
+            return rows
+        offset += page
+
+
 def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, eval_dir=None, gate=None, now=None):
     """Run one learning pass (extract candidates/matches + evaluate lifecycle) for a single repo."""
     cfg = dict(config.LEARN, **(thresholds or {}))
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
-    feedback_rows = st.select("feedback", {"repo": repo, "created_at": f"gte.{since}"})
-    finding_rows = st.select("findings", {"repo": repo, "created_at": f"gte.{since}"})
-    rules = st.select("rules", {"repo": repo})
+    feedback_rows = select_all(st, "feedback", {"repo": repo, "created_at": f"gte.{since}"})
+    finding_rows = select_all(st, "findings", {"repo": repo, "created_at": f"gte.{since}"})
+    rules = select_all(st, "rules", {"repo": repo})
     signals = collect_signals(feedback_rows, finding_rows)
     processed = {fid for r in rules for fid in (r.get("feedback_ids") or [])}
     unprocessed = [s for s in signals if s["external_id"] not in processed]
@@ -445,8 +456,8 @@ def run(st, repos=None, model=None, thresholds=None, log=print, run_claude=None,
     now = now or datetime.now(timezone.utc)
     if repos is None:
         since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
-        fb = st.select("feedback", {"created_at": f"gte.{since}"}, columns="repo")
-        rl = st.select("rules", {"status": "in.(candidate,active)"}, columns="repo")
+        fb = select_all(st, "feedback", {"created_at": f"gte.{since}"}, "repo")
+        rl = select_all(st, "rules", {"status": "in.(candidate,active)"}, "repo")
         repos = sorted({r["repo"] for r in fb + rl if r.get("repo") and r["repo"] != "*"})
     results = {}
     for repo in repos:

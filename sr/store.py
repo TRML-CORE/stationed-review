@@ -79,7 +79,7 @@ def query(filters, raw=False):
     out = {}
     for k, v in filters.items():
         v = str(v).lower() if isinstance(v, bool) else str(v)
-        out[k] = v if raw and k in ("select", "limit", "order") or v.startswith(ops) else f"eq.{v}"
+        out[k] = v if raw and k in ("select", "limit", "order", "offset") or v.startswith(ops) else f"eq.{v}"
     return urllib.parse.urlencode(out, safe="(),.*:")
 
 
