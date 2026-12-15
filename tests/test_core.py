@@ -118,6 +118,11 @@ class Process(unittest.TestCase):
         fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
         self.assertEqual((len(fixed), still), (1, []))
 
+    def test_capped_in_diff_finding_keeps_anchor_check(self):
+        p = dict(finding(), fp="p", inline=False, in_diff=True)
+        fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
+        self.assertEqual((fixed, len(still)), ([], 1))
+
     def test_finding_found_again_is_not_fixed(self):
         p = dict(finding(), fp="p", inline=False)
         again = dict(finding(), fp="p")
