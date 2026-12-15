@@ -67,6 +67,7 @@ def main(argv=None):
         cfg["budget"]["max_turns"], cfg["budget"]["verify_max_turns"] = config.TURNS[a.effort]
     if a.model:
         cfg["model"] = a.model
+        cfg["finder_models"] = [a.model]
     if a.verify_model:
         cfg["verify_model"] = a.verify_model
     if a.no_verify:
