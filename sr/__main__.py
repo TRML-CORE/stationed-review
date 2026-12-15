@@ -74,7 +74,7 @@ def main(argv=None):
     prior = {"findings": json.load(open(a.prior))} if a.prior else {}
     body = open(a.body_file).read() if a.body_file else ""
     base_name = a.base.removeprefix("refs/remotes/origin/")
-    ctx = build_context(a.repo_dir, base_name, a.head, {"title": a.title, "body": body}, prior)
+    ctx = build_context(a.repo_dir, base_name, a.head, {"title": a.title, "body": body}, prior, cfg)
     result = engine.review(ctx, cfg, a.repo_dir, log=lambda m: print(m, file=sys.stderr))
     text = json.dumps(result, indent=2, default=str)
     if a.out:
