@@ -25,7 +25,7 @@ DEFAULTS = {
     "learned_rules": True,        # load active learned rules from the store into finder/verifier prompts
     "max_learned_rules": 20,
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
-    "verify": {"enabled": True, "setup": [], "test": ""},
+    "verify": {"enabled": True, "setup": [], "test": "", "votes": None, "proof": "off"},
     "store": True,                # record reviews/findings when SR_STORE_URL + SR_STORE_KEY are set
 }
 # Thresholds for the cross-repo detectors (sr/detectors.py -> stationed_review.run_detectors).
@@ -37,6 +37,7 @@ TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}
 LENSES = {"quick": ["correctness"], "standard": ["correctness", "integration"],
           "deep": ["correctness", "integration", "security"]}
+VOTES = {"quick": 1, "standard": 2, "deep": 3}
 
 
 def merge(base, extra):
@@ -72,4 +73,9 @@ def load(text):
         cfg["max_learned_rules"] = LEARN["max_rules"]
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
+    raw_votes = cfg["verify"].get("votes")
+    if isinstance(raw_votes, bool) or not isinstance(raw_votes, int) or raw_votes < 1:
+        cfg["verify"]["votes"] = VOTES[cfg["effort"]]
+    if cfg["verify"].get("proof") not in ("off", "auto"):
+        cfg["verify"]["proof"] = "off"
     return cfg

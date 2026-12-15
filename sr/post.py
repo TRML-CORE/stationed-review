@@ -23,10 +23,34 @@ def verified_line(f):
     v = f.get("verified")
     if not v:
         return "_Not reproduced: the verifier couldn't confirm or refute this._"
-    if v["method"] == "ran":
-        out = f"\n```\n{clean(v.get('output', ''), 800)}\n```" if v.get("output") else ""
-        return f"✅ Reproduced by running `{clean(v.get('command', ''), 200)}`{out}"
-    return f"✅ Confirmed by tracing: {clean(v.get('evidence', ''), 600)}"
+    kind = v.get("kind") or v.get("method") or "traced"
+    scope = clean(v.get("scope", ""), 300)
+    not_cov = clean(v.get("not_covered", ""), 300)
+    limits = ""
+    if scope and not_cov:
+        limits = f" (scope: {scope}; not covered: {not_cov})"
+    elif scope:
+        limits = f" (scope: {scope})"
+    elif not_cov:
+        limits = f" (not covered: {not_cov})"
+    out = f"\n```\n{clean(v.get('output', ''), 800)}\n```" if v.get("output") else ""
+    cmd = clean(v.get("command", ""), 200)
+    if kind == "proved":
+        base = f"✅ Proved under {scope}" if scope else "✅ Proved"
+        if not_cov:
+            base += f"; not covered: {not_cov}"
+        if v.get("evidence"):
+            base += f" — {clean(v['evidence'], 400)}"
+        return base + out
+    if kind == "counterexample_replayed":
+        lead = f"✅ Counterexample replayed natively via `{cmd}`" if cmd else "✅ Counterexample replayed natively"
+        return f"{lead}{limits}{out}"
+    if kind == "test_failed":
+        lead = f"✅ Reproduced by failing test `{cmd}`" if cmd else "✅ Reproduced by failing test"
+        return f"{lead}{limits}{out}"
+    if kind == "ran":
+        return f"✅ Reproduced by running `{cmd}`{limits}{out}"
+    return f"✅ Confirmed by tracing: {clean(v.get('evidence', ''), 600)}{limits}"
 
 
 def finding_body(f, run_id):
