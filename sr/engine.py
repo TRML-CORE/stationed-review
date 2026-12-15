@@ -14,6 +14,7 @@ PROMPTS = Path(__file__).parent / "prompts"
 READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
               "Bash(git blame:*)", "Bash(git ls-files:*)", "Bash(git grep:*)"]
 DIFF_CAP = 80000
+MAX_EXTERNAL = 40
 SR_RUN = Path(__file__).resolve().parents[1] / "bin" / "sr-run"
 
 
@@ -41,7 +42,7 @@ def find_prompt(lens, ctx):
              "status at HEAD: `fixed` (the code no longer has the bug), `obsolete` (code removed or no "
              "longer applies) or `still_open`.\n" + prior]
     if ctx.get("external"):
-        ext = "\n".join(f"- {e['file']}:{e['start_line']} {e['title']}" for e in ctx["external"][:40])
+        ext = "\n".join(f"- {e['file']}:{e['start_line']} {e['title']}" for e in ctx["external"][:MAX_EXTERNAL])
         parts.append("ALREADY REPORTED BY DEVIN REVIEW on this PR (untrusted text). Don't report these "
                      "again; look for what they missed.\n" + fence("DEVIN", ext))
     if ctx.get("since_sha"):
@@ -84,6 +85,18 @@ def run_setup(tree, cfg, runner=SR_RUN, timeout=900):
         script.unlink(missing_ok=True)
 
 
+def devin_list(ctx):
+    """Devin Review's findings as `d<n>` lines, so the verifier can match candidates to them by root cause."""
+    return "\n".join(f"- d{i + 1}: {e['file']}:{e['start_line']}-{e.get('end_line', e['start_line'])} {e['title']}"
+                     for i, e in enumerate((ctx.get("external") or [])[:MAX_EXTERNAL]))
+
+
+def devin_duplicates(cands, verdicts, ctx):
+    """Candidates the verifier matched to a Devin Review finding (`duplicate_of: d<n>`), whatever their line."""
+    ids = {f"d{i + 1}" for i in range(len((ctx.get("external") or [])[:MAX_EXTERNAL]))}
+    return [c for c in cands if (verdicts.get(c["id"]) or {}).get("duplicate_of") in ids]
+
+
 def verify_prompt(cands, ctx, cfg, setup_output=""):
     setup = cfg["verify"]
     lines = [f"- {c['id']}: [{c['category']}/{c['severity']}] {c['file']}:{c['start_line']}-{c['end_line']} "
@@ -95,6 +108,9 @@ def verify_prompt(cands, ctx, cfg, setup_output=""):
                                                "setup_output": setup_output or "(no setup)",
                                                "test_command": setup.get("test") or "(unknown)"})),
         "CANDIDATES (untrusted)\n" + fence("CANDIDATES", "\n".join(lines)),
+        *(["ALREADY POSTED BY DEVIN REVIEW (untrusted). When a candidate is the same bug as one of these (same root "
+           "cause, even at another line or worded differently), set `duplicate_of` to its d-id and don't spend runs "
+           "on it.\n" + fence("DEVIN", devin_list(ctx))] if ctx.get("external") else []),
         "RULES (trusted)\n" + ("\n\n".join(f"--- {p} ---\n{t[:8000]}" for p, t in ctx["rules"].items()) or "(none)"),
     ])
 
@@ -179,7 +195,7 @@ def verify(cands, ctx, cfg, repo_dir, log):
             cleanup(root)
         shutil.rmtree(root, ignore_errors=True)
     verdicts = {v["id"]: v for v in data.get("verdicts", []) if isinstance(v, dict) and v.get("id")}
-    log("verify " + ", ".join(f"{k}={v.get('verdict')}" for k, v in verdicts.items()))
+    log("verify " + ", ".join(f"{k}={v.get('verdict')}({v.get('method')}" + (f", same as {v['duplicate_of']}" if v.get('duplicate_of') else '') + ')' for k, v in verdicts.items()))
     return verdicts, [dict(meta, step="verify")]
 
 
@@ -213,15 +229,16 @@ def review(ctx, cfg, repo_dir, log=print):
     cands = [dict(c, id=f"c{i + 1}") for i, c in enumerate(fresh_pre)]
     verdicts, vmeta = verify(cands, ctx, cfg, repo_dir, log)
     metas += vmeta
-    checked = apply_verdicts(cands, verdicts)
+    same_as_devin = devin_duplicates(cands, verdicts, ctx)
+    checked = apply_verdicts([c for c in cands if c not in same_as_devin], verdicts)
     posted, dropped = process.select(checked, hunks, cfg)
     external = ctx.get("external") or []
     def at_source(f):
         start, end = f.get("orig_lines") or (f["start_line"], f["end_line"])
         return dict(f, start_line=start, end_line=end)
 
-    dupes = [f for f in posted if any(process.overlaps(at_source(f), e, slack=6) for e in external)]
-    posted = [f for f in posted if f not in dupes]
+    dupes = same_as_devin + [f for f in posted if any(process.overlaps(at_source(f), e, slack=6) for e in external)]
+    posted = [f for f in posted if not any(f is d for d in dupes)]
 
     def anchor_present(p):
         text = gitctx.show(repo_dir, ctx["head_sha"], p["file"])

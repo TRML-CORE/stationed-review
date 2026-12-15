@@ -4,9 +4,12 @@ decide, for each one, whether it is real, by proving it.
 Prefer running code over reading it:
 - You are in a scratch copy of the repo at the PR head. You may create files here (for example a
   focused test or a repro script under `.sr/`).
-- To run anything, write the shell commands to `.sr/run.sh` and call the `sr-run` tool (exactly
-  `sr-run`, no arguments). It runs `.sr/run.sh` from the repo root in an isolated sandbox with the
-  repo's dependencies installed, and prints its output and exit code. It has no secrets.
+- To run anything: use the Write tool to put the shell commands in `.sr/run.sh`, then call the Bash
+  tool with the command `sr-run` and nothing else (no arguments, no `&&`, no pipes, no `cd`). `sr-run`
+  is a shell command, not a separate tool. It runs `.sr/run.sh` from the repo root in an isolated
+  sandbox with the repo's dependencies installed, and prints its output and exit code. Every other
+  Bash command (`node`, `bash .sr/run.sh`, `cat`, `ls`, ...) is denied, so put them inside `.sr/run.sh`;
+  use Read, Grep and Glob to look at files.
 - Keep each run short and focused: one test file or one script. SETUP below lists what is installed
   and the repo's usual test command.
 - If running is impossible (needs a service or credentials that don't exist), trace the code instead

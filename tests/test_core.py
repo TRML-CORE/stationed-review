@@ -503,3 +503,22 @@ class Deadline(unittest.TestCase):
         self.assertEqual(run.job_deadline(job, 0.0), 1800 - 600)
         self.assertEqual(run.job_deadline({"expires_at": "junk"}, 0.0), run.JOB_BUDGET_S)
 
+
+
+class DevinSameBug(unittest.TestCase):
+    def test_verifier_match_drops_candidate_at_any_line(self):
+        from sr import engine
+        ctx = {"rules": {}, "external": [{"file": "a.ts", "start_line": 76, "end_line": 82, "title": "Import overwrites"}]}
+        cands = [{"id": "c1"}, {"id": "c2"}, {"id": "c3"}]
+        verdicts = {"c1": {"duplicate_of": "d1"}, "c2": {"duplicate_of": "c1"}, "c3": {"duplicate_of": "d2"}}
+        self.assertEqual(engine.devin_duplicates(cands, verdicts, ctx), [{"id": "c1"}])
+        self.assertEqual(engine.devin_duplicates(cands, verdicts, {"rules": {}}), [])
+
+    def test_verify_prompt_lists_devin_findings(self):
+        from sr import config, engine
+        cfg = config.merge(config.DEFAULTS, {})
+        cand = {"id": "c1", "category": "bug", "severity": "non_severe", "file": "a.ts", "start_line": 97,
+                "end_line": 97, "title": "t", "explanation": "e"}
+        ctx = {"rules": {}, "external": [{"file": "a.ts", "start_line": 76, "end_line": 82, "title": "Import overwrites"}]}
+        self.assertIn("d1: a.ts:76-82 Import overwrites", engine.verify_prompt([cand], ctx, cfg))
+        self.assertNotIn("DEVIN", engine.verify_prompt([cand], {"rules": {}}, cfg))
