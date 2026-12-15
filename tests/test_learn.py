@@ -346,6 +346,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
         job = {"repo": "o/r", "number": 3, "head_sha": "a" * 40, "base_ref": "main",
                "check_run_id": 1, "token": "t" * 30}
         with mock.patch.object(run, "fetch"), \
+             mock.patch.object(run, "resolve_base", return_value=("refs/remotes/origin/main", "b" * 40)), \
              mock.patch.object(run.gitctx, "show", return_value="skip_devin_duplicates: false\n"), \
              mock.patch.object(run, "build_context", return_value={"files": ["a.py"], "hunk_diff": "+x\n",
                                                                    "since_sha": None, "rules": {}, "prior_open": []}), \

@@ -65,9 +65,20 @@ def load_state(gh, number):
     return state.empty(), None
 
 
-def build_context(repo_dir, base_ref, head_sha, pr, prior, cfg=None):
+def resolve_base(repo_dir, base_ref, head_sha, pr):
+    """Return (base_tip, base_sha). When head_sha is already merged into base_ref, use pr['base']['sha']."""
     base_tip = f"refs/remotes/origin/{base_ref}"
     base_sha = gitctx.merge_base(repo_dir, base_tip, head_sha)
+    if base_sha == head_sha:
+        pr_base = ((pr or {}).get("base") or {}).get("sha")
+        if pr_base and gitctx.has_commit(repo_dir, pr_base):
+            base_tip = pr_base
+            base_sha = gitctx.merge_base(repo_dir, base_tip, head_sha)
+    return base_tip, base_sha
+
+
+def build_context(repo_dir, base_ref, head_sha, pr, prior, cfg=None):
+    base_tip, base_sha = resolve_base(repo_dir, base_ref, head_sha, pr)
     since = prior.get("last_sha")
     if since and (since == head_sha or not gitctx.is_ancestor(repo_dir, since, head_sha)):
         since = None if since != head_sha else since
@@ -122,7 +133,8 @@ def _run_job(job, log, gh, rec, st=None):
             return "superseded"
         with tempfile.TemporaryDirectory(prefix="sr-") as workdir:
             fetch(job, workdir)
-            cfg = rec["cfg"] = config.load(gitctx.show(workdir, f"refs/remotes/origin/{job['base_ref']}", ".stationed/review.yml"))
+            base_tip, _ = resolve_base(workdir, job["base_ref"], job["head_sha"], pr)
+            cfg = rec["cfg"] = config.load(gitctx.show(workdir, base_tip, ".stationed/review.yml"))
             rec["store"] = cfg["store"]
             prior, sticky_id = load_state(gh, job["number"])
             if cfg["mode"] == "off":
@@ -132,8 +144,9 @@ def _run_job(job, log, gh, rec, st=None):
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
             if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
+                summary = "No changed files in diff." if not ctx["files"] else "Only ignored paths changed."
                 gh.check(check_id, status="completed", conclusion="success",
-                         output={"title": "Nothing to review", "summary": "Only ignored paths changed."})
+                         output={"title": "Nothing to review", "summary": summary})
                 return "ignored"
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",
