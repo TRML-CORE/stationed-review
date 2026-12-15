@@ -271,7 +271,7 @@ class Devin(unittest.TestCase):
             n = 0
             def pr_review_comments(self, number):
                 return [{"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 20, "start_line": 18,
-                         "body": "🔴 **Overrides return on handle reuse**\n\nmore"},
+                         "id": 7, "body": "<!-- devin-review-comment {\"id\": \"BUG_1\"} -->\n\n🔴 **Overrides return on handle reuse**\n\nmore"},
                         {"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 21, "in_reply_to_id": 1, "body": "x"},
                         {"user": {"login": "someone"}, "path": "b.py", "line": 3, "body": "nit"}]
             def check_runs(self, sha):
@@ -282,7 +282,8 @@ class Devin(unittest.TestCase):
                 return []
         g = G()
         fs = devin.findings(g, 1)
-        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse"}])
+        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse",
+                               "comment_id": 7, "severity": "severe"}])
         self.assertEqual(devin.wait(g, "s", sleep=lambda s: None), "completed")
 
         class Never:

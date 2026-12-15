@@ -13,7 +13,11 @@ DEFAULTS = {
     "verify_model": "",
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
     "verify": {"enabled": True, "setup": [], "test": ""},
+    "store": True,                # record reviews/findings when SR_STORE_URL + SR_STORE_KEY are set
 }
+# Thresholds for the cross-repo detectors (sr/detectors.py -> stationed_review.run_detectors).
+DETECTORS = {"large_diff": 200, "cost_factor": 2, "baseline_days": 14, "min_baseline": 5, "traced_max": 0.5,
+             "traced_window": 20, "traced_min": 5, "dup_max": 0.5, "dup_window": 20, "dup_min": 5}
 TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}
 LENSES = {"quick": ["correctness"], "standard": ["correctness", "integration"],
@@ -45,6 +49,7 @@ def load(text):
     find_t, verify_t = TURNS[cfg["effort"]]
     cfg["budget"]["max_turns"] = cfg["budget"]["max_turns"] or find_t
     cfg["budget"]["verify_max_turns"] = cfg["budget"]["verify_max_turns"] or verify_t
+    cfg["store"] = cfg["store"] is not False
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
     return cfg

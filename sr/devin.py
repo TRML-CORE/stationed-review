@@ -4,6 +4,17 @@ import time
 from .github import GitHubError
 
 BOT = "devin-ai-integration"
+SEVERITY = {"🔴": "severe", "🟡": "non_severe", "🟢": "informational", "📝": "informational"}
+
+
+def first_line(body):
+    """A finding's heading: the first non-empty line after Devin's hidden metadata comment."""
+    return next((ln.strip() for ln in (body or "").splitlines() if ln.strip() and not ln.strip().startswith("<!--")), "")
+
+
+def severity(heading):
+    """Devin Review marks severity with the emoji that opens a finding."""
+    return next((v for k, v in SEVERITY.items() if heading.lstrip("*# ").startswith(k)), None)
 
 
 def is_devin_check(run):
@@ -49,6 +60,7 @@ def findings(gh, number):
         if not c.get("path") or not end:
             continue
         start = c.get("start_line") or end
-        title = next((ln.strip("*# 🔴🟡🟢") for ln in (c.get("body") or "").splitlines() if ln.strip()), "")
-        out.append({"file": c["path"], "start_line": int(start), "end_line": int(end), "title": title[:200]})
+        first = first_line(c.get("body"))
+        out.append({"file": c["path"], "start_line": int(start), "end_line": int(end), "title": first.strip("*# 🔴🟡🟢")[:200],
+                    "comment_id": c.get("id"), "severity": severity(first)})
     return out
