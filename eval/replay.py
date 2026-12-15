@@ -47,7 +47,14 @@ def _resolve_base_commit(source_repo, base_sha, head_sha):
 
 
 def _extract_tar(tar_bytes, dest):
+    root = Path(dest).resolve()
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tf:
+        for m in tf.getmembers():
+            target = (root / m.name).resolve()
+            if (root not in target.parents and target != root) or m.isdev() or (
+                (m.issym() or m.islnk()) and (Path(m.linkname).is_absolute() or ".." in Path(m.linkname).parts)
+            ):
+                raise RuntimeError(f"unsafe archive member: {m.name[:200]}")
         tf.extractall(dest)
 
 
