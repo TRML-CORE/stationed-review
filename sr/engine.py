@@ -190,6 +190,12 @@ def remaining(ctx, cap, reserve=0, floor=0):
     return min(cap, max(floor, int(ctx["deadline"] - time.time() - reserve)))
 
 
+def verifier_model(cfg):
+    """The verifier must write `.sr/run.sh` and run `sr-run`; Codex runs read-only, so it verifies on Claude."""
+    spec = cfg["verify_model"] or cfg["model"]
+    return spec if models.parse_spec(spec)[0] == "claude" else cfg["model"]
+
+
 def setup_commands(cfg):
     setup = cfg["verify"].get("setup") or []
     return [setup] if isinstance(setup, str) else [str(c) for c in setup if c]
@@ -556,7 +562,7 @@ def verify(cands, ctx, cfg, repo_dir, log):
                 log(f"{step} setup " + setup_output.strip().splitlines()[-1][:200])
             data, meta = models.run(verify_prompt(cands, ctx, cfg, setup_output, proof_cands=p_cands),
                                     str(tree), tools, schema.VERIFY_SCHEMA,
-                                    model=cfg["verify_model"] or cfg["model"],
+                                    model=verifier_model(cfg),
                                     max_turns=cfg["budget"]["verify_max_turns"],
                                     timeout=remaining(ctx, cfg["budget"]["timeout_s"], reserve=120, floor=60),
                                     effort=config.THINKING[cfg["effort"]], fallback_model=cfg["model"], log=log,
