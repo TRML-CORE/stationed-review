@@ -359,9 +359,9 @@ def find(ctx, cfg, repo_dir, log):
             continue
         if data["overview"] and cid not in overviews:
             overviews[cid] = data["overview"]
-        for sec in data["sections"]:
-            if sec.get("title") not in section_titles:
-                section_titles.add(sec.get("title"))
+        for sec in data["sections"]:  # one per title within a chunk; other chunks' areas are separate changes
+            if (cid, sec.get("title")) not in section_titles:
+                section_titles.add((cid, sec.get("title")))
                 review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)

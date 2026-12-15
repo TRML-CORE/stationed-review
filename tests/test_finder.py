@@ -293,6 +293,19 @@ class FinderTopology(unittest.TestCase):
         self.assertIn("changes a", review["overview"])
         self.assertIn("changes b", review["overview"])
 
+    def test_same_section_title_in_two_chunks_keeps_both(self):
+        diff = make_file_diff("src/a.py", 40) + make_file_diff("lib/b.py", 40)
+        cfg = config.load("effort: quick\nplanner_model: ''\nblind_spot: false\nchunk_max_lines: 50\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            name = "src/a.py" if "src/a.py" in prompt.split("UNTRUSTED")[-1] else "lib/b.py"
+            return {"overview": "o", "sections": [{"title": "Validation", "files": [name]}],
+                    "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1, "model": model, "provider": "claude"}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            review, _ = engine.find(make_ctx(diff), cfg, ".", log=lambda *_: None)
+        self.assertEqual(sorted(s["files"][0] for s in review["sections"]), ["lib/b.py", "src/a.py"])
+
     def test_budget_stops_launching_new_passes_and_verify(self):
         diff = make_file_diff("src/a.py", 40)
         cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: true\nbudget: {max_cost_usd: 1.0}\n")
