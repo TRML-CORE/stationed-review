@@ -200,7 +200,8 @@ def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cf
                                      "introduced_by_pr", "verified", "inline", "in_diff")}
         row["tag"] = f.get("tag") or process.tag(f)
         if not f.get("inline"):
-            row.update({k: f.get(k) for k in ("explanation", "trigger", "suggested_fix", "confidence")})
+            row.update({k: clean(f.get(k), 1500) if f.get(k) else f.get(k)
+                        for k in ("explanation", "trigger", "suggested_fix")}, confidence=f.get("confidence"))
         st["findings"].append(row)
     st["runs"].append({"run": run_id, "sha": head_sha, "new": len(result["new"]), "fixed": len(result["fixed"]),
                        "open": len(st["findings"]), "refuted": len(result["refuted"]),

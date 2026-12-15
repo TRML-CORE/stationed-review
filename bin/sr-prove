@@ -19,7 +19,7 @@ case "${SR_SANDBOX:-local}" in
     fi
     user="${SR_SANDBOX_USER:-srverify}"
     exec timeout 600 sudo -n -u "$user" env -i PATH="$elan_bin:/usr/local/bin:/usr/bin:/bin" \
-      HOME=/tmp LANG=C.UTF-8 CODE_PROOF_SKILL="$skill" \
+      HOME=/tmp ELAN_HOME="${ELAN_HOME:-$HOME/.elan}" LANG=C.UTF-8 CODE_PROOF_SKILL="$skill" \
       bash -c 'cd "$1" && bash .sr/prove.sh 2>&1 | tail -c 8000; echo "[exit ${PIPESTATUS[0]}]"' _ "$SR_SCRATCH" ;;
   *) echo "unknown SR_SANDBOX=${SR_SANDBOX}"; exit 2 ;;
 esac
