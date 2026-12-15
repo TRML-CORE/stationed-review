@@ -222,6 +222,9 @@ class EvidenceChecks(unittest.TestCase):
             self.assertLess(bad["confidence"], 0.8)
         self.assertIsNotNone(res[3]["verified"])
         self.assertEqual(res[3]["confidence"], 0.8)
+        singular = cand(**dict(base, title="Breaks the invoice caller", explanation="the caller gets a float"),
+                        verified={"kind": "traced", "method": "traced", "evidence": "breaks it"})
+        self.assertIsNone(engine.check_evidence([singular], repo, head)[0]["verified"])
 
 
     def test_caller_check_skips_unverified_and_natively_reproduced_findings(self):
