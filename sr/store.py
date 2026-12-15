@@ -5,6 +5,7 @@ no-op. A store failure is logged and never fails a review.
 """
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -88,6 +89,9 @@ def from_env(log=print, environ=None):
     return Store(url, key, log) if url and key else None
 
 
+RULE_TAG = re.compile(r"\[rule:(\d+)\]")
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
@@ -110,7 +114,8 @@ def finding_row(f, repo, pr, head_sha, review_id, **extra):
            "lens": f.get("lens"), "verdict": "confirmed" if v else "unclear",
            "verified_method": v.get("method") if v and v.get("method") in ("ran", "traced") else None,
            "posted": False, "inline": f.get("inline"), "devin_duplicate": False, "comment_id": f.get("comment_id"),
-           "state": None, "updated_at": now_iso()}
+           "state": None, "updated_at": now_iso(),
+           "rule_ids": sorted(set(RULE_TAG.findall(f"{f.get('title') or ''} {f.get('explanation') or ''}")))}
     row.update(extra)
     return row
 

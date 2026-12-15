@@ -195,12 +195,17 @@ class LifecycleAndReplayGate(unittest.TestCase):
     def test_active_disabled_after_two_negative_signals_in_14_days(self):
         st = FakeStore()
         rules = [
-            # 2 negative signals within 14 days (one via [rule:20] citation, one via feedback_ids)
+            # 2 contradicting signals within 14 days (one via [rule:20] citation, one stored contradiction)
             {"id": 20, "repo": "o/r", "text": "Rule 20", "status": "active",
-             "activated_at": iso_ago(10), "feedback_ids": ["neg:stored"]},
+             "activated_at": iso_ago(10), "feedback_ids": ["neg:stored", "neg:support"],
+             "contradict_ids": ["neg:stored"]},
             # 2 negative signals, but one is 20 days old (outside 14d window) -> stays active
             {"id": 21, "repo": "o/r", "text": "Rule 21", "status": "active",
-             "activated_at": iso_ago(30), "feedback_ids": ["neg:old", "neg:recent"]},
+             "activated_at": iso_ago(30), "feedback_ids": ["neg:old", "neg:recent"],
+             "contradict_ids": ["neg:old", "neg:recent"]},
+            # A negative reaction linked as support and a cited neutral reply never count against the rule
+            {"id": 22, "repo": "o/r", "text": "Rule 22", "status": "active",
+             "activated_at": iso_ago(10), "feedback_ids": ["neg:support"]},
         ]
         signals = [
             {"external_id": "neg:stored", "pr": 5, "sentiment": "negative", "created_at": iso_ago(3), "finding": None},
@@ -208,6 +213,7 @@ class LifecycleAndReplayGate(unittest.TestCase):
              "finding": {"title": "Broken rule [rule:20]", "anchor": ""}},
             {"external_id": "neg:old", "pr": 7, "sentiment": "negative", "created_at": iso_ago(20), "finding": None},
             {"external_id": "neg:recent", "pr": 8, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
+            {"external_id": "neg:support", "pr": 9, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
         ]
         out = learn.evaluate_lifecycle(st, rules, signals, now=NOW, log=lambda m: None)
         self.assertEqual(out["disabled"], [20])

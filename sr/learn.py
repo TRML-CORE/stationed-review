@@ -287,7 +287,7 @@ def record_transition(st, rule_id, from_status, to_status, reason, actor="learn"
 def _rule_cited_in_finding(rule_id, finding):
     if not finding:
         return False
-    if finding.get("rule_id") == rule_id:
+    if finding.get("rule_id") == rule_id or str(rule_id) in (finding.get("rule_ids") or []):
         return True
     hay = f"{finding.get('title') or ''} {finding.get('anchor') or ''}"
     return str(rule_id) in RULE_TAG.findall(hay)
@@ -300,16 +300,14 @@ def negative_signals_in_window(rule, signals, now, window_days=14, extra_neg_ids
     if activated and activated > cutoff:
         cutoff = activated
     rid = rule.get("id")
-    linked = set(extra_neg_ids or ()) | set(rule.get("feedback_ids") or ())
+    contradicts = set(extra_neg_ids or ()) | set(rule.get("contradict_ids") or ())
     seen = set()
     for s in signals or []:
-        if s.get("sentiment") != "negative":
-            continue
         ts = _parse_ts(s.get("created_at"))
         if ts is not None and ts < cutoff:
             continue
         ext = s.get("external_id")
-        if ext in linked or _rule_cited_in_finding(rid, s.get("finding")):
+        if ext in contradicts or (s.get("sentiment") == "negative" and _rule_cited_in_finding(rid, s.get("finding"))):
             seen.add(ext)
     return len(seen)
 
@@ -368,10 +366,11 @@ def _apply_batch_results(st, repo, rules, candidates, matches, neg_by_rule, now)
         prs = sorted(set(r.get("evidence_prs") or []) | {s["pr"] for s in fresh if m["polarity"] == "supports"})
         ev_for = int(r.get("evidence_for") or 0) + (len(fresh) if m["polarity"] == "supports" else 0)
         ev_against = int(r.get("evidence_against") or 0) + (len(fresh) if m["polarity"] == "contradicts" else 0)
-        if m["polarity"] == "contradicts":
-            neg_by_rule.setdefault(r["id"], set()).update(s["external_id"] for s in fresh)
         values = {"evidence_for": ev_for, "evidence_against": ev_against, "evidence_prs": prs,
                   "feedback_ids": new_ids, "updated_at": now.isoformat()}
+        if m["polarity"] == "contradicts":
+            neg_by_rule.setdefault(r["id"], set()).update(s["external_id"] for s in fresh)
+            values["contradict_ids"] = sorted(set(r.get("contradict_ids") or []) | {s["external_id"] for s in fresh})
         st.update("rules", {"id": r["id"]}, values)
         r.update(values)
     for c in candidates:
