@@ -1,16 +1,31 @@
-"""`sr-run` backend for Modal: run .sr/run.sh in a per-review Modal Sandbox with no secrets."""
+"""`sr-run` backend for Modal: run .sr/run.sh in a per-review Modal Sandbox with no secrets.
+
+On Modal the review runs as the unprivileged `sr` user, which must never reach the Modal API (it could start
+a sandbox with the app's secrets). Root runs a `Broker` on a Unix socket instead; `sr-run` sends it the
+scratch tree path and gets the run's output back.
+"""
 import hashlib
 import io
 import json
 import os
+import socket
+import stat
 import sys
 import tarfile
+import threading
 from pathlib import Path
 
 SKIP = {".git", "node_modules", ".venv", "__pycache__"}
+SOCK = "/run/sr-sandbox.sock"
 
 
-def manifest(tree):
+def _regular(path, uid=None):
+    """A regular file (never a symlink's target) owned by `uid` when given."""
+    st = os.lstat(path)
+    return stat.S_ISREG(st.st_mode) and (uid is None or st.st_uid == uid)
+
+
+def manifest(tree, uid=None):
     """{path: digest} for every file and symlink in the scratch tree."""
     out = {}
     for path in Path(tree).rglob("*"):
@@ -19,14 +34,14 @@ def manifest(tree):
             continue
         if path.is_symlink():
             out[str(rel)] = "link:" + os.readlink(path)
-        elif path.is_file():
+        elif _regular(path, uid):
             out[str(rel)] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
 
 
-def tar_tree(tree, base=None):
+def tar_tree(tree, base=None, uid=None):
     """Tar .sr plus every file that differs from `base` (all files if None), listing deletions in .sr/.deleted."""
-    tree, now = Path(tree), manifest(tree)
+    tree, now = Path(tree), manifest(tree, uid)
     changed = [p for p, h in now.items() if base is None or base.get(p) != h]
     deleted = sorted(set(base or ()) - set(now))
     buf = io.BytesIO()
@@ -34,8 +49,8 @@ def tar_tree(tree, base=None):
         for rel in changed:
             tar.add(tree / rel, arcname=rel, recursive=False)
         for path in (tree / ".sr").rglob("*"):
-            if path.is_file() and path.name != ".deleted":
-                tar.add(path, arcname=str(path.relative_to(tree)))
+            if path.name != ".deleted" and _regular(path, uid):
+                tar.add(path, arcname=str(path.relative_to(tree)), recursive=False)
         data = "\0".join(deleted).encode()
         info = tarfile.TarInfo(".sr/.deleted")
         info.size = len(data)
@@ -53,43 +68,167 @@ RESTORE = "rm -rf /w && cp -a /base /w && " + APPLY
 SNAPSHOT = "rm -rf /base && cp -a /w /base"
 
 
-def main(tree):
+def execute(tree, setup, slot, uid=None, proof=False, script=".sr/run.sh"):
+    """Run .sr/run.sh for `tree` in the sandbox held in `slot` ({"sb", "base"}), creating it on first use."""
     import modal
     tree = Path(tree)
-    id_file = tree.parent / "sandbox_id"
-    if id_file.exists():
-        sb = modal.Sandbox.from_id(id_file.read_text().strip())
-    else:
+    if slot.get("sb") is None:
         app = modal.App.lookup("stationed-review", create_if_missing=False)
         from .modal_images import proof_sandbox_image, sandbox_image
-        image = proof_sandbox_image() if os.environ.get("SR_PROOF") == "1" else sandbox_image()
-        sb = modal.Sandbox.create("sleep", "3600", app=app, image=image, timeout=3600,
-                                  cpu=2.0, memory=4096, workdir="/w")
-        id_file.write_text(sb.object_id)
-    base_file = tree.parent / "sandbox_base.json"
-    base = json.loads(base_file.read_text()) if base_file.exists() else None
+        image = proof_sandbox_image() if proof else sandbox_image()
+        slot["sb"] = modal.Sandbox.create("sleep", "3600", app=app, image=image, timeout=3600,
+                                          cpu=2.0, memory=4096, workdir="/w")
+    sb, base = slot["sb"], slot.get("base")
     if base is None:
-        base_file.write_text(json.dumps(manifest(tree)))
-    setup = os.environ.get("SR_SETUP") == "1"
+        slot["base"] = manifest(tree, uid)
     up = sb.exec("bash", "-c", FIRST if base is None else RESTORE, timeout=300)
-    up.stdin.write(tar_tree(tree, base))
+    up.stdin.write(tar_tree(tree, base, uid))
     up.stdin.write_eof()
     up.stdin.drain()
     up.wait()
     if base is None:  # snapshot now too, so a setup run that is cut short still leaves a /base
         sb.exec("bash", "-c", SNAPSHOT, timeout=300).wait()
-    script = os.environ.get("SR_SCRIPT", ".sr/run.sh")
     if script not in (".sr/run.sh", ".sr/prove.sh"):
         script = ".sr/run.sh"
     p = sb.exec("bash", "-c", f"cd /w && timeout 600 bash {script} 2>&1 | tail -c 8000; "
                 "echo \"[exit ${PIPESTATUS[0]}]\"", timeout=700)
-    sys.stdout.write(p.stdout.read())
+    out = p.stdout.read()
     p.wait()
     if setup:
         sb.exec("bash", "-c", SNAPSHOT, timeout=300).wait()
+    return out
+
+
+def main(tree):
+    """Direct mode (dev boxes with Modal credentials): the sandbox id and base manifest live next to the tree."""
+    import modal
+    tree = Path(tree)
+    id_file, base_file = tree.parent / "sandbox_id", tree.parent / "sandbox_base.json"
+    slot = {"sb": modal.Sandbox.from_id(id_file.read_text().strip()) if id_file.exists() else None,
+            "base": json.loads(base_file.read_text()) if base_file.exists() else None}
+    had_base = slot["base"] is not None
+    try:
+        sys.stdout.write(execute(tree, os.environ.get("SR_SETUP") == "1", slot, proof=os.environ.get("SR_PROOF") == "1",
+                                 script=os.environ.get("SR_SCRIPT", ".sr/run.sh")))
+    finally:
+        if slot.get("sb") is not None:
+            id_file.write_text(slot["sb"].object_id)
+        if not had_base and slot.get("base") is not None:
+            base_file.write_text(json.dumps(slot["base"]))
+
+
+class Broker:
+    """Root side of sr-run on Modal: runs requests for scratch trees owned by `uid` in no-secret sandboxes."""
+
+    def __init__(self, uid, gid, path=SOCK, runner=execute):
+        self.uid, self.gid, self.path, self.runner = uid, gid, path, runner
+        self.slots, self.lock, self.sock = {}, threading.Lock(), None
+
+    def start(self):
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(self.path)
+        os.chown(self.path, os.getuid(), self.gid)
+        os.chmod(self.path, 0o660)
+        self.sock.listen(16)
+        threading.Thread(target=self._serve, daemon=True).start()
+        return self
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def owned_dir(self, path):
+        st = os.lstat(path)
+        return stat.S_ISDIR(st.st_mode) and st.st_uid == self.uid
+
+    def check(self, tree, parent=True):
+        """The scratch tree (and its parent) must be real directories the sandbox user owns."""
+        if not isinstance(tree, str) or not os.path.isabs(tree):
+            return None
+        tree = os.path.realpath(tree)
+        try:
+            ok = self.owned_dir(tree) and (not parent or self.owned_dir(os.path.dirname(tree)))
+        except OSError:
+            return None
+        return tree if ok else None
+
+    def _handle(self, conn):
+        with conn:
+            try:
+                data = b""
+                while not data.endswith(b"\n") and len(data) < 8192:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                req = json.loads(data or b"{}")
+                tree = self.check(req.get("tree"), parent=not req.get("cleanup"))
+                if tree is None:
+                    conn.sendall(b"sr-run: refused (scratch tree not owned by the review user)\n[exit 2]\n")
+                elif req.get("cleanup"):
+                    self.cleanup(tree)
+                else:
+                    with self.lock:
+                        slot = self.slots.setdefault(tree, {"lock": threading.Lock()})
+                    with slot["lock"]:
+                        out = self.runner(tree, bool(req.get("setup")), slot, uid=self.uid,
+                                          proof=bool(req.get("proof")), script=str(req.get("script") or ".sr/run.sh"))
+                    conn.sendall(out.encode() if isinstance(out, str) else out)
+            except Exception as e:  # noqa: BLE001 - report to the verifier, never crash the broker
+                conn.sendall(f"sr-run: sandbox error {type(e).__name__}\n[exit 2]\n".encode())
+
+    def cleanup(self, under):
+        with self.lock:
+            done = [t for t in self.slots if t == under or t.startswith(under.rstrip("/") + "/")]
+            slots = [self.slots.pop(t) for t in done]
+        for slot in slots:
+            try:
+                if slot.get("sb") is not None:
+                    slot["sb"].terminate()
+            except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                pass
+
+    def close(self):
+        if self.sock is not None:
+            self.sock.close()
+        self.cleanup("/")
+        if os.path.exists(self.path):
+            os.unlink(self.path)
+
+
+def request(payload, sock_path=None):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(sock_path or os.environ.get("SR_SANDBOX_SOCK") or SOCK)
+    with s:
+        s.sendall(json.dumps(payload).encode() + b"\n")
+        s.shutdown(socket.SHUT_WR)
+        out = b""
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                return out.decode(errors="replace")
+            out += chunk
+
+
+def client(tree):
+    sys.stdout.write(request({"tree": str(Path(tree).resolve()), "setup": os.environ.get("SR_SETUP") == "1",
+                              "proof": os.environ.get("SR_PROOF") == "1",
+                              "script": os.environ.get("SR_SCRIPT", ".sr/run.sh")}))
 
 
 def cleanup(root):
+    if os.environ.get("SR_SANDBOX_SOCK"):
+        try:
+            request({"tree": str(Path(root).resolve()), "cleanup": True})
+        except OSError:
+            pass
+        return
     id_file = Path(root) / "sandbox_id"
     if id_file.exists():
         import modal
@@ -100,4 +239,7 @@ def cleanup(root):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "--client":
+        client(sys.argv[2])
+    else:
+        main(sys.argv[1])

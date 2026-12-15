@@ -220,6 +220,21 @@ class Outcomes(unittest.TestCase):
         self.assertEqual((d["comment_id"], d["severity"], d["title"], d["outdated"], d["head_sha"]),
                          (70, "severe", "Leak", True, "c" * 40))
 
+    def test_devin_rows_use_original_commit_lines(self):
+        t = next(t for t in THREADS if outcomes.source(t["comments"]["nodes"][0]) == "devin")
+        t = dict(t)
+        root = dict(t["comments"]["nodes"][0], line=60, startLine=58, originalLine=50, originalStartLine=48)
+        t["comments"] = {"nodes": [root]}
+        [d] = outcomes.devin_thread_rows("o/r", 3, [t])
+        self.assertEqual((d["start_line"], d["end_line"]), (48, 50))
+
+    def test_review_of_a_reopened_pr_clears_pr_closed_outcomes(self):
+        st = FakeStore({("POST", "reviews"): [{"id": 1}]})
+        store.record_job(st, JOB, "posted", {"store": True, "started": 1.0, "run_id": "r"})
+        cleared = st.table("PATCH", "findings") + st.table("PATCH", "devin_findings")
+        self.assertEqual(len(cleared), 2)
+        self.assertTrue(all("outcome=eq.pr_closed" in c[1] and c[2] == {"outcome": None} for c in cleared))
+
     def test_ranges_and_touched(self):
         self.assertEqual(outcomes.old_ranges("@@ -10,3 +10,4 @@\n x\n@@ -40 +41,0 @@"), [(10, 12), (40, 40)])
         self.assertTrue(outcomes.touched({"file": "a.py", "start_line": 12, "end_line": 12}, {"a.py": [(10, 12)]}, None))

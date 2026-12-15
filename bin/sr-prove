@@ -8,7 +8,9 @@ set -uo pipefail
 case "${SR_SANDBOX:-local}" in
   modal)
     root="${SR_HOME:-/opt/stationed-review}"
-    cd "$root" && PYTHONPATH="$root" SR_SCRIPT=".sr/prove.sh" SR_PROOF="1" exec python3 -m sr.sandbox "$SR_SCRATCH" ;;
+    mode=()
+    [ -n "${SR_SANDBOX_SOCK:-}" ] && mode=(--client)  # root's broker starts the sandbox on Modal
+    cd "$root" && PYTHONPATH="$root" SR_SCRIPT=".sr/prove.sh" SR_PROOF="1" exec python3 -m sr.sandbox "${mode[@]}" "$SR_SCRATCH" ;;
   local)
     skill="${CODE_PROOF_SKILL:-/opt/code-proof-skill}"
     [ -d "$skill" ] || skill="$HOME/.claude/skills/code-proof"

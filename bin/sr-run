@@ -9,6 +9,10 @@ case "${SR_SANDBOX:-local}" in
   modal)
     # Import sr.sandbox from the installed engine, never from the PR checkout in the working directory.
     root="${SR_HOME:-/opt/stationed-review}"
+    # On Modal, root's broker (SR_SANDBOX_SOCK) starts the sandbox; this user never talks to Modal itself.
+    if [ -n "${SR_SANDBOX_SOCK:-}" ]; then
+      cd "$root" && PYTHONPATH="$root" exec python3 -m sr.sandbox --client "$SR_SCRATCH"
+    fi
     cd "$root" && PYTHONPATH="$root" exec python3 -m sr.sandbox "$SR_SCRATCH" ;;
   local)
     user="${SR_SANDBOX_USER:-srverify}"
