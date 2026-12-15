@@ -522,6 +522,33 @@ def build_incident_case(repo, incident, repo_dir, client=None):
     return corpus, answer_key
 
 
+def split_rounds(corpus, key):
+    """One case per commit Devin reviewed, so each replay sees the code its findings were raised on.
+
+    Findings fixed later in the PR are gone from the final head; replaying only the head would score
+    bugs that no longer exist. Stationed and human items stay with the last round.
+    """
+    order = {sha: i for i, sha in enumerate(corpus.get("reviewed_commits") or [])}
+    rounds = sorted({d.get("commit_oid") or corpus["head_sha"] for d in key.get("devin_findings") or []},
+                    key=lambda sha: order.get(sha, len(order)))
+    if not rounds or rounds == [corpus["head_sha"]]:
+        return [(corpus, key)]
+    if corpus["head_sha"] not in rounds:
+        rounds.append(corpus["head_sha"])
+    out = []
+    for i, sha in enumerate(rounds):
+        last = i == len(rounds) - 1
+        cid = corpus["id"] if last and sha == corpus["head_sha"] else f"{corpus['id']}@{sha[:7]}"
+        c = dict(corpus, id=cid, head_sha=sha)
+        k = dict(key, id=cid,
+                 devin_findings=[d for d in key.get("devin_findings") or []
+                                 if (d.get("commit_oid") or corpus["head_sha"]) == sha],
+                 stationed_findings=key.get("stationed_findings") if last else [],
+                 human_comments=key.get("human_comments") if last else [])
+        out.append((c, k))
+    return out
+
+
 def write_jsonl(path, records):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
@@ -569,9 +596,9 @@ def build_corpus(
                 continue
             raise
         for pr in prs:
-            c, k = extract_pr_case(repo, pr, repo_dir=repo_dirs.get(repo))
-            corpus_rows.append(c)
-            key_rows.append(k)
+            for c, k in split_rounds(*extract_pr_case(repo, pr, repo_dir=repo_dirs.get(repo))):
+                corpus_rows.append(c)
+                key_rows.append(k)
         log(f"built {len(prs)} cases from {repo}")
 
     for inc in cfg.get("incidents") or []:

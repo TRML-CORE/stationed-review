@@ -210,7 +210,8 @@ class EvalBuildTests(unittest.TestCase):
                     client_factory=lambda tok, repo: FakeClient(repo),
                     log=lambda m: None,
                 )
-            self.assertEqual(info["count"], 3)
+            # Each sample PR has Devin findings on an earlier commit, so it splits into 2 rounds.
+            self.assertEqual(info["count"], 6)
             # 3 PRs with page_size=2 => 2 batched queries for vcdossier-web + 1 for optional genius-ai
             vc_queries = [q for r, q in queries if r == "TRML-CORE/vcdossier-web"]
             self.assertEqual(len(vc_queries), 2)
@@ -482,3 +483,17 @@ class PreMergeBase(unittest.TestCase):
             base = g("rev-parse", "HEAD")
             self.assertEqual(replay._resolve_base_commit(d, base, head), root)
             self.assertNotEqual(replay._resolve_base_commit(d, base, head), other)
+
+
+class SplitRounds(unittest.TestCase):
+    def test_one_case_per_devin_reviewed_commit(self):
+        from eval import build
+        corpus = {"id": "o/r#1", "head_sha": "c" * 40, "reviewed_commits": ["a" * 40, "b" * 40, "c" * 40]}
+        key = {"id": "o/r#1", "devin_findings": [{"commit_oid": "b" * 40}, {"commit_oid": "a" * 40}],
+               "stationed_findings": [{"fp": "x"}], "human_comments": []}
+        out = build.split_rounds(corpus, key)
+        self.assertEqual([c["id"] for c, _ in out], ["o/r#1@aaaaaaa", "o/r#1@bbbbbbb", "o/r#1"])
+        self.assertEqual([c["head_sha"][0] for c, _ in out], ["a", "b", "c"])
+        self.assertEqual([len(k["devin_findings"]) for _, k in out], [1, 1, 0])
+        self.assertEqual(out[-1][1]["stationed_findings"], [{"fp": "x"}])
+        self.assertEqual(build.split_rounds(dict(corpus), {"devin_findings": [{"commit_oid": "c" * 40}]})[0][0]["id"], "o/r#1")
