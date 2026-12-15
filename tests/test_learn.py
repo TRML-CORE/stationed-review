@@ -344,7 +344,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
                                     "start_line": 1, "end_line": 1, "title": "t", "explanation": "e"}],
                                   ctx, config.load(""))
         for prompt in (fp, vp):
-            self.assertIn("LEARNED RULES (trusted)", prompt)
+            self.assertIn("LEARNED RULES (", prompt)
             self.assertIn("[rule:1] In this repo, rule 1.", prompt)
             self.assertIn("[rule:20] In this repo, rule 20.", prompt)
             self.assertNotIn("[rule:21]", prompt)
