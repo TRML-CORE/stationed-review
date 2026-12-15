@@ -64,14 +64,17 @@ def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blo
     return env
 
 
-def share_modal_socket(environ=os.environ):
-    """Let the `sr` user reach the container's Modal API socket (root-only by default) so sr-run can start
-    the verify Sandbox. Without it every verifier falls back to tracing."""
-    url = environ.get("MODAL_SERVER_URL", "")
-    if url.startswith("unix:"):
-        sock = "/" + url.split(":", 1)[1].lstrip("/")
-        subprocess.run(["chgrp", "sr", sock], check=False)
-        os.chmod(sock, 0o770)
+def start_broker(env, user="sr"):
+    """Start root's sandbox broker for sr-run and drop every MODAL_* setting from the `sr` environment:
+    only root may reach the Modal API, which could start a sandbox with this app's secrets."""
+    import pwd
+    from sr.sandbox import Broker
+    pw = pwd.getpwnam(user)
+    broker = Broker(pw.pw_uid, pw.pw_gid).start()
+    for k in [k for k in env if k.startswith("MODAL_")]:
+        env.pop(k)
+    env["SR_SANDBOX_SOCK"] = broker.path
+    return broker
 
 
 def record_review(job, path, environ=os.environ, log=print):
@@ -106,9 +109,12 @@ def review(job: dict):
     record = "/tmp/record.json"
     env["SR_RECORD_FILE"] = record
     pick_claude_token(env)
-    share_modal_socket()
-    subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
-                   cwd="/opt/stationed-review", env=env, check=False)
+    broker = start_broker(env)
+    try:
+        subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
+                       cwd="/opt/stationed-review", env=env, check=False)
+    finally:
+        broker.close()
     record_review(job, record)
 
 

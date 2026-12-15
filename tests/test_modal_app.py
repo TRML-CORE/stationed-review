@@ -25,14 +25,14 @@ class PickClaudeToken(unittest.TestCase):
 
 @unittest.skipIf(modal_app is None, "modal not installed")
 class ShareModalSocket(unittest.TestCase):
-    def test_grants_the_sr_group_access_to_the_unix_socket(self):
+    def test_broker_replaces_modal_access_for_the_sr_user(self):
+        import os
         from unittest import mock
-        with mock.patch.object(modal_app.subprocess, "run") as run, mock.patch.object(modal_app.os, "chmod") as chmod:
-            modal_app.share_modal_socket({"MODAL_SERVER_URL": "unix:/run/modal.sock"})
-            run.assert_called_once_with(["chgrp", "sr", "/run/modal.sock"], check=False)
-            chmod.assert_called_once_with("/run/modal.sock", 0o770)
-            modal_app.share_modal_socket({"MODAL_SERVER_URL": "https://api.modal.com"})
-            run.assert_called_once()
+        env = {"MODAL_SERVER_URL": "unix:/run/modal.sock", "MODAL_TASK_ID": "t", "PATH": "/bin"}
+        with mock.patch("pwd.getpwnam", return_value=mock.Mock(pw_uid=os.getuid(), pw_gid=os.getgid())), \
+                mock.patch("sr.sandbox.Broker.start", lambda self: self):
+            broker = modal_app.start_broker(env)
+        self.assertEqual(env, {"PATH": "/bin", "SR_SANDBOX_SOCK": broker.path})
 
 
 @unittest.skipIf(modal_app is None, "modal not installed")
