@@ -275,7 +275,7 @@ def normalize_verdict(v):
         kind = "traced"
     verdict = v.get("verdict") if v.get("verdict") in ("confirmed", "refuted", "unverified") else "unverified"
     if verdict == "confirmed":
-        if kind == "counterexample_replayed" and (native_replayed is False or not (output.strip() or command.strip())):
+        if kind == "counterexample_replayed" and (native_replayed is not True or not (output.strip() or command.strip())):
             verdict, kind = "unverified", "traced"
         elif kind in ("ran", "test_failed") and native_replayed is False:
             verdict, kind = "unverified", "traced"
