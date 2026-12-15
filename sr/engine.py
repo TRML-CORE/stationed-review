@@ -447,8 +447,8 @@ def apply_verdicts(cands, verdicts):
             c["verified"] = verified
             c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))
             sev = v.get("severity")
-            if sev in schema.PAIRS[c["category"]]:
-                c["severity"] = sev
+            if sev in schema.PAIRS[c["category"]] and sev != c["severity"]:
+                c["found_severity"], c["severity"] = c["severity"], sev
         else:
             c["verified"] = None
             c["confidence"] = round(c["confidence"] * 0.8, 3)
@@ -494,6 +494,7 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
         if not ok:
             f["verified"] = None
             f["confidence"] = round(f["confidence"] * 0.7, 3)
+            f["severity"] = f.pop("found_severity", f["severity"])
         out.append(f)
     return out
 
