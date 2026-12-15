@@ -230,11 +230,14 @@ class EvidenceChecks(unittest.TestCase):
         base = dict(file="app/parser.py", start_line=1, end_line=2, anchor="return float(s)",
                     title="Parse fails", explanation="breaks callers", trigger="a caller passes '1,000'")
         unverified = cand(**base, confidence=0.72)
-        ran = cand(**base, confidence=0.85, verified={"kind": "ran", "method": "ran", "evidence": "ValueError"})
-        res = engine.check_evidence([unverified, ran], repo, head)
+        ran = cand(**base, confidence=0.85, verified={"kind": "ran", "method": "ran", "evidence": "ValueError",
+                                                      "output": "ValueError: could not convert"})
+        no_output = cand(**base, confidence=0.85, verified={"kind": "test_failed", "method": "ran", "evidence": "fails"})
+        res = engine.check_evidence([unverified, ran, no_output], repo, head)
         self.assertEqual(res[0]["confidence"], 0.72)
         self.assertIsNotNone(res[1]["verified"])
         self.assertEqual(res[1]["confidence"], 0.85)
+        self.assertIsNone(res[2]["verified"])
 
 class EvidenceLadderAndPost(unittest.TestCase):
     def test_schema_has_evidence_ladder(self):

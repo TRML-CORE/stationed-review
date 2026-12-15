@@ -479,8 +479,9 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
             lo, hi = max(1, start - window), min(len(lines), end + window)
             ok = process.norm(f["anchor"]) in process.norm("\n".join(lines[lo - 1:hi]))
         verified = f.get("verified") if isinstance(f.get("verified"), dict) else None
-        # Unverified findings were already discounted; a native reproduction needs no caller citation.
-        if ok and verified and verified.get("kind") not in RAN_KINDS and ELSEWHERE_RE.search(
+        # Unverified findings were already discounted; a native reproduction (with its output) needs no caller citation.
+        reproduced = verified and verified.get("kind") in RAN_KINDS and str(verified.get("output") or "").strip()
+        if ok and verified and not reproduced and ELSEWHERE_RE.search(
                 f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
             ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')} {f.get('evidence', '')}"
             caller_ok = False
