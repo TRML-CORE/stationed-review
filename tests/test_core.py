@@ -477,6 +477,21 @@ class SandboxUpload(unittest.TestCase):
             names = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz").getnames()
             self.assertIn(".sr/fixtures/a.json", names)
 
+    def test_symlinks_upload_as_links_never_their_targets(self):
+        import io as _io
+        import tarfile as _tf
+        from sr.sandbox import tar_tree
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            Path(out, "secret").write_text("root only")
+            (Path(d) / ".sr").mkdir()
+            (Path(d) / ".sr" / "run.sh").write_text("true\n")
+            os.symlink(Path(out, "secret"), Path(d, "leak"))
+            os.symlink(Path(out, "secret"), Path(d, ".sr", "leak"))
+            tar = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz")
+            self.assertTrue(tar.getmember("leak").issym())
+            self.assertNotIn(".sr/leak", tar.getnames())
+            self.assertNotIn(b"root only", b"".join(tar.extractfile(m).read() for m in tar if m.isfile()))
+
     def test_runs_start_from_setup_state_plus_verifier_edits(self):
         from sr.sandbox import FIRST, RESTORE, SNAPSHOT, manifest, tar_tree
         with tempfile.TemporaryDirectory() as d:
