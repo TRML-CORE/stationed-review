@@ -270,3 +270,30 @@ class ConfigAdditions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexStrictSchema(unittest.TestCase):
+    def test_all_review_schemas_are_strict(self):
+        from sr import codex, schema, plan as plan_mod
+
+        def walk(n):
+            if isinstance(n, dict):
+                if n.get("type") == "object" or "properties" in n:
+                    self.assertIs(n.get("additionalProperties"), False)
+                    self.assertEqual(set(n["required"]), set(n.get("properties") or {}))
+                for v in n.values():
+                    walk(v)
+            elif isinstance(n, list):
+                for v in n:
+                    walk(v)
+
+        schemas = [schema.REVIEW_SCHEMA, schema.VERIFY_SCHEMA]
+        schemas += [v for k, v in vars(plan_mod).items() if k.endswith("SCHEMA") and isinstance(v, dict)]
+        for s in schemas:
+            walk(codex.strict_schema(s))
+        self.assertEqual(codex.drop_nulls({"a": None, "b": [{"c": None, "d": 1}]}), {"b": [{"d": 1}]})
+
+    def test_codex_cost_from_token_usage(self):
+        from sr import codex
+        line = '{"type": "turn.completed", "usage": {"input_tokens": 1000000, "cached_input_tokens": 0, "output_tokens": 0}}'
+        self.assertAlmostEqual(codex._parse_jsonl(line, "gpt-x")[1], codex.PRICES["default"][0])
