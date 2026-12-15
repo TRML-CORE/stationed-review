@@ -276,7 +276,7 @@ class Devin(unittest.TestCase):
             n = 0
             def pr_review_comments(self, number):
                 return [{"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 20, "start_line": 18,
-                         "body": "🔴 **Overrides return on handle reuse**\n\nmore"},
+                         "id": 7, "body": "<!-- devin-review-comment {\"id\": \"BUG_1\"} -->\n\n🔴 **Overrides return on handle reuse**\n\nmore"},
                         {"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 21, "in_reply_to_id": 1, "body": "x"},
                         {"user": {"login": "someone"}, "path": "b.py", "line": 3, "body": "nit"}]
             def check_runs(self, sha):
@@ -287,7 +287,8 @@ class Devin(unittest.TestCase):
                 return []
         g = G()
         fs = devin.findings(g, 1)
-        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse"}])
+        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse",
+                               "comment_id": 7, "severity": "severe"}])
         self.assertEqual(devin.wait(g, "s", sleep=lambda s: None), "completed")
 
         class Never:
@@ -333,12 +334,12 @@ class Fixes(unittest.TestCase):
             out = subprocess.run([str(sr_run)], cwd=scratch, env=env, capture_output=True, text=True).stdout
             self.assertEqual(out.strip(), "engine")
 
-    def test_agent_env_keeps_modal_settings_only_on_modal(self):
+    def test_agent_env_gets_the_broker_socket_but_no_modal_settings(self):
         from sr import claude
-        base = {"PATH": "/bin", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u", "GITHUB_TOKEN": "x"}
+        base = {"PATH": "/bin", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u", "GITHUB_TOKEN": "x",
+                "SR_SANDBOX_SOCK": "/run/s.sock"}
         self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="modal")),
-                         {"PATH": "/bin", "SR_SANDBOX": "modal", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u"})
-        self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="local")), {"PATH": "/bin", "SR_SANDBOX": "local"})
+                         {"PATH": "/bin", "SR_SANDBOX": "modal", "SR_SANDBOX_SOCK": "/run/s.sock"})
 
     def test_verify_setup_runs_before_verifier(self):
         from sr import engine
@@ -420,6 +421,48 @@ class Scratch(unittest.TestCase):
                 self.assertEqual(list(outside.iterdir()), [])
             finally:
                 shutil.rmtree(root)
+
+
+class SandboxBroker(unittest.TestCase):
+    def test_broker_runs_owned_trees_and_refuses_others(self):
+        import os
+        from sr import sandbox
+        calls = []
+
+        def runner(tree, setup, slot, uid=None):
+            calls.append((tree, setup, uid))
+            return "ran\n[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "sr-verify-x")
+            (root / "tree").mkdir(parents=True)
+            mine = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                out = sandbox.request({"tree": str(root / "tree"), "setup": True}, mine.path)
+                self.assertIn("[exit 0]", out)
+                self.assertEqual(calls, [(str((root / "tree").resolve()), True, os.getuid())])
+                self.assertIn("refused", sandbox.request({"tree": "relative"}, mine.path))
+            finally:
+                mine.close()
+            other = sandbox.Broker(os.getuid() + 1, os.getgid(), path=str(Path(d, "c.sock")), runner=runner).start()
+            try:
+                self.assertIn("refused", sandbox.request({"tree": str(root / "tree")}, other.path))
+            finally:
+                other.close()
+            self.assertEqual(len(calls), 1)
+
+    def test_upload_never_follows_symlinks(self):
+        import io as _io
+        import tarfile as _tf
+        from sr.sandbox import tar_tree
+        with tempfile.TemporaryDirectory() as d:
+            secret = Path(d, "secret")
+            secret.write_text("root only\n")
+            tree = Path(d, "tree")
+            (tree / ".sr").mkdir(parents=True)
+            (tree / ".sr" / "run.sh").write_text("true\n")
+            (tree / ".sr" / "env").symlink_to(secret)
+            tar = _tf.open(fileobj=_io.BytesIO(tar_tree(tree, {})), mode="r:gz")
+            self.assertNotIn(".sr/env", tar.getnames())
 
 
 class SandboxUpload(unittest.TestCase):

@@ -4,12 +4,15 @@
 
 Deploy: `modal deploy modal_app.py`. Secret `stationed-review` holds SR_JOB_SECRET and either
 CLAUDE_CODE_OAUTH_TOKEN (or CLAUDE_OAUTH_TOKEN_1..n, one picked per review) or ANTHROPIC_API_KEY (optionally ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN for Manifest).
+Secret `stationed-review-store`: SR_STORE_URL + SR_STORE_KEY (Supabase, schema stationed_review) record reviews; SR_GITHUB_TOKEN lets the
+hourly `outcomes` cron sync thread outcomes. Without them both steps are skipped.
 """
 import hashlib
 import hmac
 import json
 import os
 import random
+import stat
 import subprocess
 
 import modal
@@ -23,6 +26,7 @@ from sr.modal_images import reviewer_image
 
 app = modal.App("stationed-review", image=reviewer_image())
 secret = modal.Secret.from_name("stationed-review")
+store = modal.Secret.from_name("stationed-review-store")  # SR_STORE_URL, SR_STORE_KEY
 
 
 BLOCKED_MARKERS = ("oauth_not_allowed", "oauth authentication is currently not allowed", "subscription access")
@@ -61,17 +65,46 @@ def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blo
     return env
 
 
-def share_modal_socket(environ=os.environ):
-    """Let the `sr` user reach the container's Modal API socket (root-only by default) so sr-run can start
-    the verify Sandbox. Without it every verifier falls back to tracing."""
-    url = environ.get("MODAL_SERVER_URL", "")
-    if url.startswith("unix:"):
-        sock = "/" + url.split(":", 1)[1].lstrip("/")
-        subprocess.run(["chgrp", "sr", sock], check=False)
-        os.chmod(sock, 0o770)
+def start_broker(env, user="sr"):
+    """Start root's sandbox broker for sr-run and drop every MODAL_* setting from the `sr` environment:
+    only root may reach the Modal API, which could start a sandbox with this app's secrets."""
+    import pwd
+    from sr.sandbox import Broker
+    pw = pwd.getpwnam(user)
+    broker = Broker(pw.pw_uid, pw.pw_gid).start()
+    for k in [k for k in env if k.startswith("MODAL_")]:
+        env.pop(k)
+    env["SR_SANDBOX_SOCK"] = broker.path
+    return broker
 
 
-@app.function(secrets=[secret], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
+RECORD_MAX = 8 * 1024 * 1024
+
+
+def record_review(job, path, environ=os.environ, log=print):
+    """Store the job's record as root, so the `sr` user running the agent never holds the store key."""
+    from sr import store as sr_store
+    try:
+        # The `sr` user controls this path: never follow a link, block on a FIFO or read an unbounded file.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > RECORD_MAX:
+                raise ValueError("record is not a regular file under the size cap")
+            data = json.loads(fh.read(RECORD_MAX))
+        if not isinstance(data, dict):
+            raise ValueError("record is not an object")
+    except (OSError, ValueError):
+        data = {"status": "failed", "rec": {"error": "the review exited without a record"}}
+    rec = data.get("rec") if isinstance(data.get("rec"), dict) else {}
+    rec.setdefault("run_id", os.urandom(6).hex())
+    try:
+        sr_store.record_job(sr_store.from_env(log, environ), job, data.get("status") or "failed", rec)
+    except Exception as e:  # noqa: BLE001 - recording must never fail the review
+        log(f"store: {type(e).__name__}")
+
+
+@app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
     path = "/tmp/job.json"
@@ -81,10 +114,26 @@ def review(job: dict):
     subprocess.run(["chown", "sr", path], check=True)
     env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
     env.pop("SR_JOB_SECRET", None)
+    env.pop("SR_GITHUB_TOKEN", None)
+    env.pop("SR_STORE_URL", None)
+    env.pop("SR_STORE_KEY", None)
+    record = "/tmp/record.json"
+    env["SR_RECORD_FILE"] = record
     pick_claude_token(env)
-    share_modal_socket()
-    subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
-                   cwd="/opt/stationed-review", env=env, check=False)
+    broker = start_broker(env)
+    try:
+        subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
+                       cwd="/opt/stationed-review", env=env, check=False)
+    finally:
+        broker.close()
+    record_review(job, record)
+
+
+@app.function(secrets=[secret, store], schedule=modal.Period(hours=1), timeout=1800)
+def outcomes():
+    """Hourly: sync PR outcomes and feedback into the store, then run the detectors."""
+    from sr import outcomes as sync
+    sync.cron()
 
 
 @app.function(secrets=[secret], min_containers=0)

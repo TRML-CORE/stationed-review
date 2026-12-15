@@ -1,4 +1,5 @@
 """One review job: fetch, build context, review, publish. Used by the Modal app and the CLI."""
+import json
 import os
 import re
 import subprocess
@@ -8,7 +9,7 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, context, devin, engine, gitctx, post, process, state
+from . import VERSION, claude, config, context, devin, engine, gitctx, post, process, state, store
 from .github import GitHub
 from .redact import clean, redact
 
@@ -93,11 +94,31 @@ def job_deadline(job, started):
     return min(deadline, expires - 600)
 
 
-def run_job(job, log=print, gh=None):
-    started = time.time()
+def run_job(job, log=print, gh=None, st=None):
+    """Run one job and record it in the store (when configured), whatever the exit path."""
+    rec = {"started": time.time(), "run_id": uuid.uuid4().hex[:12]}
+    status = "failed"
+    try:
+        status = _run_job(job, log, gh, rec)
+        return status
+    finally:
+        try:
+            record_file = os.environ.get("SR_RECORD_FILE")
+            if st is None and record_file:
+                # On Modal the store key stays with root, which records this file after the job exits.
+                with open(record_file, "w") as fh:
+                    json.dump({"status": status, "rec": rec}, fh, default=str)
+            else:
+                store.record_job(st or store.from_env(log), job, status, rec)
+        except Exception as e:  # noqa: BLE001 - recording must never fail the review
+            log("store: " + redact(str(e))[:300])
+
+
+def _run_job(job, log, gh, rec):
+    started = rec["started"]
     gh = gh or GitHub(job["token"], job["repo"])
     check_id = job["check_run_id"]
-    os.environ["SR_RUN_ID"] = run_id = uuid.uuid4().hex[:12]
+    os.environ["SR_RUN_ID"] = run_id = rec["run_id"]
     try:
         gh.check(check_id, status="in_progress", output={"title": "Reviewing", "summary": "Finding and verifying issues."})
         pr = gh.pr(job["number"])
@@ -107,13 +128,15 @@ def run_job(job, log=print, gh=None):
             return "superseded"
         with tempfile.TemporaryDirectory(prefix="sr-") as workdir:
             fetch(job, workdir)
-            cfg = config.load(gitctx.show(workdir, f"refs/remotes/origin/{job['base_ref']}", ".stationed/review.yml"))
+            cfg = rec["cfg"] = config.load(gitctx.show(workdir, f"refs/remotes/origin/{job['base_ref']}", ".stationed/review.yml"))
+            rec["store"] = cfg["store"]
             prior, sticky_id = load_state(gh, job["number"])
             if cfg["mode"] == "off":
                 gh.check(check_id, status="completed", conclusion="skipped",
                          output={"title": "Off for this repo", "summary": "`.stationed/review.yml` sets `mode: off`."})
                 return "off"
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
+            rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
             if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
                 gh.check(check_id, status="completed", conclusion="success",
                          output={"title": "Nothing to review", "summary": "Only ignored paths changed."})
@@ -129,20 +152,22 @@ def run_job(job, log=print, gh=None):
                 # Leave the review itself at least 30 minutes before the deadline.
                 wait_s = max(0, min(600, ctx["deadline"] - time.time() - 1800))
                 log(f"devin review: {devin.wait(gh, job['head_sha'], job['number'], appear_s=min(120, wait_s), total_s=wait_s)}")
-                ctx["external"] = devin.findings(gh, job["number"])
-            result = engine.review(ctx, cfg, workdir, log)
+                ctx["external"] = rec["external"] = devin.findings(gh, job["number"])
+            result = rec["result"] = engine.review(ctx, cfg, workdir, log)
             meta = {"run_id": run_id, "engine": "stationed-review", "model": cfg["model"], "effort": cfg["effort"],
                     "head_sha": job["head_sha"], "files": ctx["files"], "duration_s": int(time.time() - started),
                     "cost_usd": sum(m.get("cost_usd") or 0 for m in result["metas"]) or None}
+            rec["meta"] = meta
             if gh.pr(job["number"]).get("head", {}).get("sha") != job["head_sha"]:
                 gh.check(check_id, status="completed", conclusion="skipped",
                          output={"title": "Superseded", "summary": "A newer commit will be reviewed."})
                 return "superseded"
-            post.publish(gh, job["number"], job["head_sha"], check_id, result, prior, sticky_id, cfg, meta)
+            post.publish(gh, job["number"], job["head_sha"], check_id, result, prior, sticky_id, cfg, meta, rec)
             log(f"posted: {len(result['new'])} new, {len(result['fixed'])} fixed, {len(result['refuted'])} refuted")
             return "posted"
     except Exception as e:  # noqa: BLE001 - always close the check
-        log("failed: " + redact("".join(traceback.format_exception_only(type(e), e))).strip())
+        rec["error"] = redact("".join(traceback.format_exception_only(type(e), e))).strip()
+        log("failed: " + rec["error"])
         try:
             gh.check(check_id, status="completed", conclusion="neutral",
                      output={"title": clean("Review failed", 255), "summary": clean(str(e), 500) +
