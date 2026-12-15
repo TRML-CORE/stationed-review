@@ -1,0 +1,128 @@
+"""Size gates and cheap planner pass: choose perspectives and context files per chunk."""
+import json
+from pathlib import Path
+
+from . import config, models
+
+PROMPTS = Path(__file__).parent / "prompts"
+PLAN_TOOLS = ["Glob", "Grep", "Read", "Bash(git ls-files:*)"]
+PLAN_SCHEMA = {
+    "type": "object",
+    "required": ["chunks"],
+    "properties": {
+        "chunks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "perspectives"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "perspectives": {"type": "array", "items": {"enum": config.PERSPECTIVES}},
+                    "files_to_read": {"type": "array", "items": {"type": "string"}},
+                    "reason": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+VALID_PERSPECTIVES = set(config.PERSPECTIVES)
+
+
+def _fence(label, text):
+    return f"<<<{label}\n{str(text or '')}\n{label}>>>"
+
+
+def is_tiny(chunks, cfg):
+    """Quick effort or PRs below `small_pr_lines` skip planning and run one correctness pass."""
+    if cfg.get("effort") == "quick":
+        return True
+    total = sum(c.get("changed_lines", 0) for c in chunks)
+    return total < cfg.get("small_pr_lines", 30)
+
+
+def default_plan(chunks, cfg):
+    lenses = ["correctness"] if is_tiny(chunks, cfg) else list(config.LENSES.get(cfg.get("effort", "standard"), ["correctness"]))
+    return {c["id"]: {"perspectives": list(lenses), "files_to_read": []} for c in chunks}
+
+
+def _chunk_summary(chunk):
+    headers = []
+    for line in chunk.get("diff", "").splitlines():
+        if line.startswith(("diff --git ", "--- ", "+++ ", "@@ ")):
+            headers.append(line)
+        if len(headers) >= 40:
+            headers.append("... [truncated]")
+            break
+    files = ", ".join(chunk.get("files", []))
+    return f"Chunk `{chunk['id']}` ({chunk.get('changed_lines', 0)} changed lines): {files}\n" + "\n".join(headers)
+
+
+def plan_prompt(ctx, chunks):
+    rules = "\n".join(f"- {p}" for p in (ctx.get("rules") or {})) or "(none)"
+    summaries = "\n\n".join(_chunk_summary(c) for c in chunks)[:20000]
+    return "\n\n".join([
+        (PROMPTS / "planner.md").read_text(),
+        "RULES FILES (trusted)\n" + rules,
+        "UNTRUSTED PR TITLE\n" + _fence("TITLE", ctx.get("title", "")),
+        "UNTRUSTED PR BODY\n" + _fence("BODY", (ctx.get("body") or "")[:3000]),
+        "UNTRUSTED CHUNKS\n" + _fence("CHUNKS", summaries),
+    ])
+
+
+def _clean_paths(paths):
+    out = []
+    for p in paths or []:
+        if isinstance(p, str) and p and not p.startswith(("/", "..")) and "/../" not in p and p not in out:
+            out.append(p)
+        if len(out) >= 8:
+            break
+    return out
+
+
+def check_plan(data, chunks, cfg):
+    """Normalise planner output, falling back to default lenses for any missing chunk."""
+    fallback = default_plan(chunks, cfg)
+    if not isinstance(data, dict) or not isinstance(data.get("chunks"), list):
+        return fallback
+    by_id = {c["id"]: c for c in data["chunks"] if isinstance(c, dict) and isinstance(c.get("id"), str)}
+    out = {}
+    for c in chunks:
+        cid = c["id"]
+        entry = by_id.get(cid)
+        if not entry:
+            out[cid] = fallback[cid]
+            continue
+        seen, persp = set(), []
+        for p in entry.get("perspectives") or []:
+            if isinstance(p, str) and p in VALID_PERSPECTIVES and p not in seen:
+                seen.add(p)
+                persp.append(p)
+        if not persp:
+            persp = fallback[cid]["perspectives"]
+        out[cid] = {"perspectives": persp, "files_to_read": _clean_paths(entry.get("files_to_read"))}
+    return out
+
+
+def plan(ctx, chunks, cfg, repo_dir, log=print, timeout=180, budget=None):
+    """Return `(plan_by_chunk_id, meta_or_none)`. Never raises on planner errors."""
+    if not chunks:
+        return {}, None
+    if is_tiny(chunks, cfg) or not cfg.get("planner_model"):
+        return default_plan(chunks, cfg), None
+    if budget is not None and budget.exceeded():
+        log("plan skipped: budget exceeded")
+        return default_plan(chunks, cfg), {"step": "plan", "skipped": "budget", "error": "budget exceeded"}
+    try:
+        data, meta = models.run(plan_prompt(ctx, chunks), repo_dir, PLAN_TOOLS, PLAN_SCHEMA,
+                                model=cfg["planner_model"], max_turns=8, timeout=timeout, effort="low",
+                                fallback_model=cfg["model"], log=log)
+    except (models.ModelError, json.JSONDecodeError) as e:
+        log(f"plan error {e}; using default perspectives")
+        return default_plan(chunks, cfg), {"step": "plan", "error": str(e)}
+    meta = dict(meta, step="plan", error=None)
+    if budget is not None:
+        budget.add(meta)
+    planned = check_plan(data, chunks, cfg)
+    summary = ", ".join(f"{cid}:{'+'.join(v['perspectives'])}" for cid, v in planned.items())
+    log(f"plan {summary}")
+    return planned, meta

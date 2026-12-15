@@ -1,0 +1,114 @@
+"""Run OpenAI Codex CLI headless in a read-only sandbox and return structured output."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+            "OPENAI_ORG_ID", "CODEX_HOME")
+EFFORT_MAP = {"low": "low", "medium": "medium", "high": "high", "max": "high"}
+FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
+
+
+class CodexError(RuntimeError):
+    pass
+
+
+def child_env(environ=None):
+    """Minimal environment for Codex CLI (never exposes GitHub or Anthropic tokens)."""
+    environ = os.environ if environ is None else environ
+    return {k: environ[k] for k in PASS_ENV if k in environ}
+
+
+def available(binary="codex", environ=None):
+    """True when the Codex CLI is on PATH and OPENAI_API_KEY is set."""
+    environ = os.environ if environ is None else environ
+    return bool(environ.get("OPENAI_API_KEY")) and bool(shutil.which(binary))
+
+
+def _parse_jsonl(stdout):
+    turns = 0
+    cost_usd = None
+    last_text = ""
+    err_msg = None
+    for line in (stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        etype = ev.get("type")
+        if etype == "turn.completed":
+            turns += 1
+            if isinstance(ev.get("cost_usd"), (int, float)):
+                cost_usd = (cost_usd or 0.0) + float(ev["cost_usd"])
+        elif etype == "turn.failed":
+            err = ev.get("error")
+            err_msg = err.get("message") if isinstance(err, dict) else str(err)
+        elif etype == "error":
+            err_msg = str(ev.get("message") or ev.get("error") or "codex error")
+        elif etype == "item.completed":
+            item = ev.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                last_text = item["text"]
+    return turns, cost_usd, last_text, err_msg
+
+
+def _extract_json(text):
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        m = FENCE.search(text)
+        if not m:
+            return None
+        try:
+            data = json.loads(m.group(1))
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+
+def run(prompt, cwd, tools, schema, model="gpt-5.4", max_turns=40, timeout=1500, effort=None, binary="codex"):
+    """Run `codex exec` in read-only sandbox mode with a JSON output schema."""
+    env = child_env()
+    started = time.time()
+    with tempfile.TemporaryDirectory(prefix="sr-codex-") as tmp:
+        schema_file = Path(tmp) / "schema.json"
+        out_file = Path(tmp) / "last_message.json"
+        schema_file.write_text(json.dumps(schema))
+        cmd = [binary, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
+               "--model", model, "--output-schema", str(schema_file),
+               "--output-last-message", str(out_file), "--json"]
+        mapped = EFFORT_MAP.get(effort) if effort else None
+        if mapped:
+            cmd += ["-c", f"model_reasoning_effort={mapped}"]
+        cmd.append("-")
+        try:
+            r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            raise CodexError(f"timed out after {timeout}s") from e
+        except FileNotFoundError as e:
+            raise CodexError(f"codex binary not found: {binary}") from e
+        raw_out = out_file.read_text() if out_file.exists() else ""
+
+    turns, cost_usd, last_text, err_msg = _parse_jsonl(r.stdout)
+    meta = {"duration_ms": int((time.time() - started) * 1000), "cost_usd": cost_usd,
+            "turns": turns or None, "model": model, "provider": "codex"}
+    if err_msg:
+        raise CodexError(err_msg[:400])
+    data = _extract_json(raw_out) or _extract_json(last_text)
+    if not isinstance(data, dict):
+        detail = (r.stderr or r.stdout).strip()[-400:]
+        raise CodexError(f"exit {r.returncode}: {detail or 'no structured output'}")
+    return data, meta
