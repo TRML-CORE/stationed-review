@@ -362,3 +362,30 @@ class CodexStrictSchema(unittest.TestCase):
         from sr import codex
         line = '{"type": "turn.completed", "usage": {"input_tokens": 1000000, "cached_input_tokens": 0, "output_tokens": 0}}'
         self.assertAlmostEqual(codex._parse_jsonl(line, "gpt-x")[1], codex.PRICES["default"][0])
+
+
+class ReplayModelFlag(unittest.TestCase):
+    def _cfg(self, model):
+        from unittest import mock
+        from sr import __main__ as cli
+        seen = {}
+        with mock.patch.object(cli.gitctx, "show", return_value=""), \
+                mock.patch.object(cli, "build_context", return_value={}), \
+                mock.patch.object(cli.engine, "review", side_effect=lambda ctx, cfg, *a, **k: seen.update(cfg) or {}), \
+                mock.patch("builtins.print"):
+            cli.main(["replay", "/tmp", "--base", "main", "--head", "h", "--model", model])
+        return seen
+
+    def test_codex_model_keeps_the_claude_fallback(self):
+        cfg = self._cfg("codex:gpt-5.4")
+        self.assertEqual(cfg["finder_models"], ["codex:gpt-5.4"])
+        self.assertEqual(cli_provider(cfg["model"]), "claude")
+
+    def test_claude_model_sets_the_fallback(self):
+        cfg = self._cfg("sonnet")
+        self.assertEqual(cfg["model"], "sonnet")
+
+
+def cli_provider(spec):
+    from sr import models
+    return models.parse_spec(spec)[0]
