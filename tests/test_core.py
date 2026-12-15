@@ -513,6 +513,11 @@ class DevinSameBug(unittest.TestCase):
         verdicts = {"c1": {"duplicate_of": "d1"}, "c2": {"duplicate_of": "c1"}, "c3": {"duplicate_of": "d2"}}
         self.assertEqual(engine.devin_duplicates(cands, verdicts, ctx), [{"id": "c1"}])
         self.assertEqual(engine.devin_duplicates(cands, verdicts, {"rules": {}}), [])
+        verdicts["c2"]["duplicate_of"] = "c1"
+        verdicts["c3"] = {"duplicate_of": "c2"}
+        self.assertEqual(engine.devin_duplicates(cands, verdicts, ctx), cands)
+        loop = {"c1": {"duplicate_of": "c2"}, "c2": {"duplicate_of": "c1"}}
+        self.assertEqual(engine.devin_duplicates(cands, loop, ctx), [])
 
     def test_verify_prompt_lists_devin_findings(self):
         from sr import config, engine

@@ -94,7 +94,11 @@ def devin_list(ctx):
 def devin_duplicates(cands, verdicts, ctx):
     """Candidates the verifier matched to a Devin Review finding (`duplicate_of: d<n>`), whatever their line."""
     ids = {f"d{i + 1}" for i in range(len((ctx.get("external") or [])[:MAX_EXTERNAL]))}
-    return [c for c in cands if (verdicts.get(c["id"]) or {}).get("duplicate_of") in ids]
+
+    def target(cid, seen=()):
+        ref = (verdicts.get(cid) or {}).get("duplicate_of")
+        return ref if ref in ids or ref is None or ref in seen else target(ref, seen + (cid,))
+    return [c for c in cands if target(c["id"]) in ids]
 
 
 def verify_prompt(cands, ctx, cfg, setup_output=""):
