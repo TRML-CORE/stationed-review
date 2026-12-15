@@ -3,12 +3,15 @@
   python -m sr job job.json          run one bridge job (posts to GitHub)
   python -m sr replay REPO_DIR --base REF --head SHA [--out out.json] [--effort deep]
                                      review a local checkout without posting (benchmarks)
+  python -m sr report [--days 30] [--json]
+                                     per-repo summary from the store (SR_STORE_URL + SR_STORE_KEY)
+  python -m sr outcomes              sync PR outcomes (SR_GITHUB_TOKEN) and run the detectors once
 """
 import argparse
 import json
 import sys
 
-from . import config, engine, gitctx
+from . import config, detectors, engine, gitctx, outcomes, store
 from .run import build_context, run_job, validate
 
 
@@ -29,7 +32,21 @@ def main(argv=None):
     r.add_argument("--verify-model")
     r.add_argument("--no-verify", action="store_true")
     r.add_argument("--out")
+    rep = sub.add_parser("report")
+    rep.add_argument("--days", type=int, default=30)
+    rep.add_argument("--json", action="store_true")
+    sub.add_parser("outcomes")
     a = p.parse_args(argv)
+    if a.cmd == "report":
+        st = store.from_env(log=lambda m: print(m, file=sys.stderr))
+        if st is None:
+            sys.exit("store not configured: set SR_STORE_URL and SR_STORE_KEY")
+        rows = st.rpc("repo_summary", {"days": a.days}) or []
+        print(json.dumps(rows, indent=2) if a.json else detectors.report(rows))
+        return
+    if a.cmd == "outcomes":
+        outcomes.cron()
+        return
     if a.cmd == "job":
         job = json.load(open(a.file))
         bad = validate(job)
