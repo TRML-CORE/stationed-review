@@ -298,9 +298,10 @@ def negative_signals_in_window(rule, signals, now, window_days=14, extra_neg_ids
     return len(_negatives_in_window(rule, signals, now, window_days, extra_neg_ids))
 
 
-def _authors(ids, signals):
+def _authors(ids, signals, known=None):
     """Distinct people behind these signals; signals without an author (derived outcomes) count as one."""
-    by_id = {s.get("external_id"): s.get("author") for s in signals or []}
+    by_id = dict(known or {})
+    by_id.update({s.get("external_id"): s.get("author") for s in signals or []})
     return {by_id[i] for i in ids if i in by_id}
 
 
@@ -323,7 +324,7 @@ def _negatives_in_window(rule, signals, now, window_days=14, extra_neg_ids=()):
 
 
 def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print, eval_dir=None, gate=None,
-                       neg_by_rule=None):
+                       neg_by_rule=None, authors=None):
     """Apply candidate->active and active->disabled transitions and store reasons."""
     cfg = dict(config.LEARN, **(thresholds or {}))
     now = now or datetime.now(timezone.utc)
@@ -337,7 +338,7 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
             prs = set(r.get("evidence_prs") or [])
             if ev_for >= cfg["min_signals"] and len(prs) >= cfg["min_prs"] and ev_against == 0:
                 # One commenter alone can't promote a rule into every future review.
-                people = _authors(r.get("feedback_ids") or [], signals) - {None}
+                people = _authors(r.get("feedback_ids") or [], signals, authors) - {None}
                 if len(people) < cfg["min_authors"]:
                     passed, gate_reason = False, f"needs feedback from {cfg['min_authors']} people, has {len(people)}"
                 else:
@@ -420,6 +421,19 @@ def select_all(st, table, filters, columns="*", page=1000):
         offset += page
 
 
+def older_authors(st, rules, signals):
+    """Authors of candidates' supporting feedback that is older than the lookback window."""
+    recent = {s.get("external_id") for s in signals}
+    old = sorted({i for r in rules if r.get("status") == "candidate"
+                  for i in r.get("feedback_ids") or [] if i not in recent})
+    out = {}
+    for i in range(0, len(old), 100):
+        ids = ",".join('"' + x.replace('"', "") + '"' for x in old[i:i + 100])
+        for row in st.select("feedback", {"external_id": f"in.({ids})"}, "external_id,author") or []:
+            out[row["external_id"]] = row.get("author")
+    return out
+
+
 def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, eval_dir=None, gate=None, now=None):
     """Run one learning pass (extract candidates/matches + evaluate lifecycle) for a single repo."""
     cfg = dict(config.LEARN, **(thresholds or {}))
@@ -427,7 +441,7 @@ def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, 
     since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
     feedback_rows = select_all(st, "feedback", {"repo": repo, "created_at": f"gte.{since}"})
     finding_rows = select_all(st, "findings", {"repo": repo, "created_at": f"gte.{since}"})
-    rules = select_all(st, "rules", {"repo": repo})
+    rules = select_all(st, "rules", {"repo": f'in.("{repo}","*")'})  # global rules share the lifecycle
     signals = collect_signals(feedback_rows, finding_rows)
     processed = {fid for r in rules for fid in (r.get("feedback_ids") or [])}
     unprocessed = [s for s in signals if s["external_id"] not in processed]
@@ -443,7 +457,8 @@ def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, 
             break
         created += _apply_batch_results(st, repo, rules, cands, matches, neg_by_rule, now)
     life = evaluate_lifecycle(st, rules, signals, thresholds=cfg, now=now, log=log,
-                              eval_dir=eval_dir, gate=gate, neg_by_rule=neg_by_rule)
+                              eval_dir=eval_dir, gate=gate, neg_by_rule=neg_by_rule,
+                              authors=older_authors(st, rules, signals))
     summary = dict(life, repo=repo, signals=len(signals), batches=batches, created=created)
     log(f"learn {repo}: {len(signals)} signals, {batches} batch(es), +{created} candidates, "
         f"activated={len(life['activated'])}, blocked={len(life['blocked'])}, disabled={len(life['disabled'])}")

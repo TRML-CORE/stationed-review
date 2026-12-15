@@ -7,8 +7,8 @@ import time
 
 PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
             "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "SR_SANDBOX",
-            "SR_SANDBOX_USER", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME", "SR_PROOF",
-            "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
+            "SR_SANDBOX_USER", "SR_SANDBOX_SOCK", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME",
+            "SR_PROOF", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
 DENY = ["WebFetch", "WebSearch", "Task", "NotebookEdit", "TodoWrite"]
 FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
@@ -20,12 +20,9 @@ class ClaudeError(RuntimeError):
 
 
 def child_env(environ=None):
-    """The agent's environment. On Modal, sr-run needs the container's MODAL_* settings to start a Sandbox."""
+    """The agent's environment. On Modal, sr-run reaches root's sandbox broker through SR_SANDBOX_SOCK."""
     environ = os.environ if environ is None else environ
-    env = {k: environ[k] for k in PASS_ENV if k in environ}
-    if environ.get("SR_SANDBOX") == "modal":
-        env.update({k: v for k, v in environ.items() if k.startswith("MODAL_")})
-    return env
+    return {k: environ[k] for k in PASS_ENV if k in environ}
 
 
 def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, effort=None, binary="claude",

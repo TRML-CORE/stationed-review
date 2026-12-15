@@ -222,6 +222,12 @@ class EvidenceChecks(unittest.TestCase):
             self.assertLess(bad["confidence"], 0.8)
         self.assertIsNotNone(res[3]["verified"])
         self.assertEqual(res[3]["confidence"], 0.8)
+        singular = cand(**dict(base, title="Breaks the invoice caller", explanation="the caller gets a float"),
+                        verified={"kind": "traced", "method": "traced", "evidence": "breaks it"})
+        self.assertIsNone(engine.check_evidence([singular], repo, head)[0]["verified"])
+        finder_cite = cand(**dict(base, evidence="caller at app/caller.py:2"),
+                           verified={"kind": "traced", "method": "traced", "evidence": "breaks callers"})
+        self.assertIsNone(engine.check_evidence([finder_cite], repo, head)[0]["verified"])
 
 
     def test_caller_check_skips_unverified_and_natively_reproduced_findings(self):
@@ -230,11 +236,14 @@ class EvidenceChecks(unittest.TestCase):
         base = dict(file="app/parser.py", start_line=1, end_line=2, anchor="return float(s)",
                     title="Parse fails", explanation="breaks callers", trigger="a caller passes '1,000'")
         unverified = cand(**base, confidence=0.72)
-        ran = cand(**base, confidence=0.85, verified={"kind": "ran", "method": "ran", "evidence": "ValueError"})
-        res = engine.check_evidence([unverified, ran], repo, head)
+        ran = cand(**base, confidence=0.85, verified={"kind": "ran", "method": "ran", "evidence": "ValueError",
+                                                      "output": "ValueError: could not convert"})
+        no_output = cand(**base, confidence=0.85, verified={"kind": "test_failed", "method": "ran", "evidence": "fails"})
+        res = engine.check_evidence([unverified, ran, no_output], repo, head)
         self.assertEqual(res[0]["confidence"], 0.72)
         self.assertIsNotNone(res[1]["verified"])
         self.assertEqual(res[1]["confidence"], 0.85)
+        self.assertIsNone(res[2]["verified"])
 
 class EvidenceLadderAndPost(unittest.TestCase):
     def test_schema_has_evidence_ladder(self):
