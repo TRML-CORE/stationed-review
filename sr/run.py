@@ -9,7 +9,7 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
+from . import VERSION, chunk, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
 from .github import GitHub
 from .redact import clean, redact
 
@@ -138,9 +138,13 @@ def _run_job(job, log, gh, rec, st=None):
                 return "off"
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
-            if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
-                gh.check(check_id, status="completed", conclusion="success",
-                         output={"title": "Nothing to review", "summary": "Only ignored paths changed."})
+            if not chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"]):
+                summary = "Only ignored, generated, lock or vendored files changed."
+                human = post.needs_human_review(
+                    process.sensitive_files(ctx["files"], cfg.get("sensitive_paths") or []))
+                gh.check(check_id, status="completed", conclusion="neutral" if human else "success",
+                         output={"title": "Nothing to review",
+                                 "summary": f"{summary}\n\n**{human}**" if human else summary})
                 return "ignored"
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",

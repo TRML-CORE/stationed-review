@@ -422,6 +422,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
         with mock.patch.object(run, "fetch"), \
              mock.patch.object(run.gitctx, "show", return_value="skip_devin_duplicates: false\n"), \
              mock.patch.object(run, "build_context", return_value={"files": ["a.py"], "hunk_diff": "+x\n",
+                                                                   "diff": "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x\n",
                                                                    "since_sha": None, "rules": {}, "prior_open": []}), \
              mock.patch.object(run.engine, "review", side_effect=fake_review), \
              mock.patch.object(run.post, "publish"):

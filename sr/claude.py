@@ -14,7 +14,9 @@ FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
 
 class ClaudeError(RuntimeError):
-    pass
+    def __init__(self, msg="", meta=None):
+        super().__init__(msg)
+        self.meta = meta or {}
 
 
 def child_env(environ=None):
@@ -47,7 +49,7 @@ def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, ef
         raise ClaudeError(f"exit {r.returncode}: {(r.stderr or r.stdout).strip()[-400:]}")
     meta.update(cost_usd=out.get("total_cost_usd"), turns=out.get("num_turns"), model=model)
     if out.get("is_error"):
-        raise ClaudeError(str(out.get("result") or out.get("subtype"))[:400])
+        raise ClaudeError(str(out.get("result") or out.get("subtype"))[:400], meta)
     data = out.get("structured_output")
     if data is None:
         m = FENCE.search(str(out.get("result", "")))

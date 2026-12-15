@@ -131,9 +131,11 @@ def summary_body(result, st, meta, sensitive=()):
                  f"{len(result.get('devin_dupes') or [])} skipped as already posted by Devin Review · "
                  f"commit `{clean(meta['head_sha'][:7], 20)}`</sub>")
     body = "\n\n".join(lines)
-    if len(body) > 55000:
-        body = body[:55000] + "\n\n_Summary truncated; see the check annotations._"
-    return body + "\n" + state.dump(st, limit=65000 - len(body) - 10)
+    block = state.dump(st, limit=40000)  # the saved state comes first: losing it forgets open findings
+    room = min(55000, 65000 - len(block) - 80)
+    if len(body) > room:
+        body = body[:room] + "\n\n_Summary truncated; see the check annotations._"
+    return body + "\n" + block
 
 
 def annotations(findings):
