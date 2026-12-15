@@ -4,7 +4,7 @@
 
 Deploy: `modal deploy modal_app.py`. Secret `stationed-review` holds SR_JOB_SECRET and either
 CLAUDE_CODE_OAUTH_TOKEN (or CLAUDE_OAUTH_TOKEN_1..n, one picked per review) or ANTHROPIC_API_KEY (optionally ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN for Manifest).
-Optional: SR_STORE_URL + SR_STORE_KEY (Supabase, schema stationed_review) record reviews; SR_GITHUB_TOKEN lets the
+Secret `stationed-review-store`: SR_STORE_URL + SR_STORE_KEY (Supabase, schema stationed_review) record reviews; SR_GITHUB_TOKEN lets the
 hourly `outcomes` cron sync thread outcomes. Without them both steps are skipped.
 """
 import hashlib
@@ -25,6 +25,7 @@ from sr.modal_images import reviewer_image
 
 app = modal.App("stationed-review", image=reviewer_image())
 secret = modal.Secret.from_name("stationed-review")
+store = modal.Secret.from_name("stationed-review-store")  # SR_STORE_URL, SR_STORE_KEY
 
 
 BLOCKED_MARKERS = ("oauth_not_allowed", "oauth authentication is currently not allowed", "subscription access")
@@ -63,7 +64,7 @@ def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blo
     return env
 
 
-@app.function(secrets=[secret], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
+@app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
     path = "/tmp/job.json"
@@ -79,7 +80,7 @@ def review(job: dict):
                    cwd="/opt/stationed-review", env=env, check=False)
 
 
-@app.function(secrets=[secret], schedule=modal.Period(hours=1), timeout=1800)
+@app.function(secrets=[secret, store], schedule=modal.Period(hours=1), timeout=1800)
 def outcomes():
     """Hourly: sync PR outcomes and feedback into the store, then run the detectors."""
     from sr import outcomes as sync
