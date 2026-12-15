@@ -101,16 +101,14 @@ def load_active_rules(st, repo, limit=None):
     cap = config.LEARN["max_rules"] if limit is None else min(int(limit), config.LEARN["max_rules"])
     if cap <= 0:
         return []
-    rows = st.safe(
-        "learned rules",
-        st.select,
-        "rules",
-        {"status": "active", "repo": f"in.({repo},*)", "order": "updated_at.desc"},
-        "id,repo,text",
-        cap,
-        default=[],
-    ) or []
-    ordered = sorted(rows, key=lambda r: 0 if r.get("repo") == repo else 1)
+    def active(repo_filter, n):
+        return st.safe("learned rules", st.select, "rules",
+                       {"status": "active", "repo": repo_filter, "order": "updated_at.desc"},
+                       "id,repo,text", n, default=[]) or []
+
+    ordered = active(repo, cap)
+    if len(ordered) < cap:
+        ordered += active("*", cap - len(ordered))
     out = []
     for r in ordered[:cap]:
         text = _clean_rule(r.get("text"))
@@ -273,7 +271,9 @@ def record_transition(st, rule_id, from_status, to_status, reason, actor="learn"
     values = {"status": to_status, "status_reason": reason[:300], "updated_at": ts}
     if to_status == "active":
         values["activated_at"] = ts
-    st.update("rules", {"id": rule_id}, values)
+    changed = st.update("rules", {"id": rule_id, "status": from_status}, values, returning=True)
+    if isinstance(changed, list) and not changed:
+        return False  # someone changed the rule's status since it was loaded (e.g. disabled it by hand)
     st.safe(
         "rule transition",
         st.insert,
@@ -281,12 +281,13 @@ def record_transition(st, rule_id, from_status, to_status, reason, actor="learn"
         {"rule_id": rule_id, "from_status": from_status, "to_status": to_status,
          "reason": reason[:300], "actor": actor, "created_at": ts},
     )
+    return True
 
 
 def _rule_cited_in_finding(rule_id, finding):
     if not finding:
         return False
-    if finding.get("rule_id") == rule_id:
+    if finding.get("rule_id") == rule_id or str(rule_id) in (finding.get("rule_ids") or []):
         return True
     hay = f"{finding.get('title') or ''} {finding.get('anchor') or ''}"
     return str(rule_id) in RULE_TAG.findall(hay)
@@ -299,16 +300,14 @@ def negative_signals_in_window(rule, signals, now, window_days=14, extra_neg_ids
     if activated and activated > cutoff:
         cutoff = activated
     rid = rule.get("id")
-    linked = set(extra_neg_ids or ()) | set(rule.get("feedback_ids") or ())
+    contradicts = set(extra_neg_ids or ()) | set(rule.get("contradict_ids") or ())
     seen = set()
     for s in signals or []:
-        if s.get("sentiment") != "negative":
-            continue
         ts = _parse_ts(s.get("created_at"))
         if ts is not None and ts < cutoff:
             continue
         ext = s.get("external_id")
-        if ext in linked or _rule_cited_in_finding(rid, s.get("finding")):
+        if ext in contradicts or (s.get("sentiment") == "negative" and _rule_cited_in_finding(rid, s.get("finding"))):
             seen.add(ext)
     return len(seen)
 
@@ -330,7 +329,8 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
                 passed, gate_reason = replay_gate(r, log=log, eval_dir=eval_dir, hook=gate)
                 if passed:
                     reason = f"{ev_for} supporting signals across {len(prs)} PRs; {gate_reason}"
-                    record_transition(st, rid, "candidate", "active", reason, now=now)
+                    if not record_transition(st, rid, "candidate", "active", reason, now=now):
+                        continue
                     r["status"], r["status_reason"] = "active", reason
                     out["activated"].append(rid)
                 else:
@@ -342,7 +342,8 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
             neg = negative_signals_in_window(r, signals, now, cfg["disable_window_days"], neg_by_rule.get(rid))
             if neg >= cfg["disable_negatives"]:
                 reason = f"{neg} negative signals in last {cfg['disable_window_days']} days"
-                record_transition(st, rid, "active", "disabled", reason, now=now)
+                if not record_transition(st, rid, "active", "disabled", reason, now=now):
+                    continue
                 r["status"], r["status_reason"] = "disabled", reason
                 out["disabled"].append(rid)
     return out
@@ -365,10 +366,11 @@ def _apply_batch_results(st, repo, rules, candidates, matches, neg_by_rule, now)
         prs = sorted(set(r.get("evidence_prs") or []) | {s["pr"] for s in fresh if m["polarity"] == "supports"})
         ev_for = int(r.get("evidence_for") or 0) + (len(fresh) if m["polarity"] == "supports" else 0)
         ev_against = int(r.get("evidence_against") or 0) + (len(fresh) if m["polarity"] == "contradicts" else 0)
-        if m["polarity"] == "contradicts":
-            neg_by_rule.setdefault(r["id"], set()).update(s["external_id"] for s in fresh)
         values = {"evidence_for": ev_for, "evidence_against": ev_against, "evidence_prs": prs,
                   "feedback_ids": new_ids, "updated_at": now.isoformat()}
+        if m["polarity"] == "contradicts":
+            neg_by_rule.setdefault(r["id"], set()).update(s["external_id"] for s in fresh)
+            values["contradict_ids"] = sorted(set(r.get("contradict_ids") or []) | {s["external_id"] for s in fresh})
         st.update("rules", {"id": r["id"]}, values)
         r.update(values)
     for c in candidates:

@@ -195,12 +195,17 @@ class LifecycleAndReplayGate(unittest.TestCase):
     def test_active_disabled_after_two_negative_signals_in_14_days(self):
         st = FakeStore()
         rules = [
-            # 2 negative signals within 14 days (one via [rule:20] citation, one via feedback_ids)
+            # 2 contradicting signals within 14 days (one via [rule:20] citation, one stored contradiction)
             {"id": 20, "repo": "o/r", "text": "Rule 20", "status": "active",
-             "activated_at": iso_ago(10), "feedback_ids": ["neg:stored"]},
+             "activated_at": iso_ago(10), "feedback_ids": ["neg:stored", "neg:support"],
+             "contradict_ids": ["neg:stored"]},
             # 2 negative signals, but one is 20 days old (outside 14d window) -> stays active
             {"id": 21, "repo": "o/r", "text": "Rule 21", "status": "active",
-             "activated_at": iso_ago(30), "feedback_ids": ["neg:old", "neg:recent"]},
+             "activated_at": iso_ago(30), "feedback_ids": ["neg:old", "neg:recent"],
+             "contradict_ids": ["neg:old", "neg:recent"]},
+            # A negative reaction linked as support and a cited neutral reply never count against the rule
+            {"id": 22, "repo": "o/r", "text": "Rule 22", "status": "active",
+             "activated_at": iso_ago(10), "feedback_ids": ["neg:support"]},
         ]
         signals = [
             {"external_id": "neg:stored", "pr": 5, "sentiment": "negative", "created_at": iso_ago(3), "finding": None},
@@ -208,6 +213,7 @@ class LifecycleAndReplayGate(unittest.TestCase):
              "finding": {"title": "Broken rule [rule:20]", "anchor": ""}},
             {"external_id": "neg:old", "pr": 7, "sentiment": "negative", "created_at": iso_ago(20), "finding": None},
             {"external_id": "neg:recent", "pr": 8, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
+            {"external_id": "neg:support", "pr": 9, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
         ]
         out = learn.evaluate_lifecycle(st, rules, signals, now=NOW, log=lambda m: None)
         self.assertEqual(out["disabled"], [20])
@@ -286,11 +292,37 @@ class RunRepoAndBatching(unittest.TestCase):
         self.assertIn("store not configured", logs[0])
 
 
+def by_repo(rows):
+    """PostgREST-like GET: filter rows on the repo=eq. value and honour limit."""
+    from urllib.parse import parse_qs, urlsplit
+
+    def respond(method, path, body, prefer):
+        q = parse_qs(urlsplit(path).query)
+        repo = q["repo"][0].removeprefix("eq.")
+        got = [r for r in rows if r["repo"] == repo]
+        return got[:int(q["limit"][0])] if "limit" in q else got
+    return respond
+
+
+class Transitions(unittest.TestCase):
+    def test_promotion_skips_rule_disabled_since_load(self):
+        st = FakeStore({("PATCH", "rules"): []})
+        self.assertFalse(learn.record_transition(st, 7, "candidate", "active", "ok", now=NOW))
+        self.assertIn("status=eq.candidate", st.table("PATCH", "rules")[0][1])
+        self.assertEqual(st.table("POST", "rule_transitions"), [])
+
+
 class ActiveRulesAndPrompts(unittest.TestCase):
+    def test_older_repo_rules_not_displaced_by_global_rules(self):
+        rows = [{"id": i, "repo": "*", "text": f"Global rule {i}"} for i in range(1, 30)] + \
+               [{"id": 100, "repo": "o/r", "text": "Repo rule"}]
+        got = learn.load_active_rules(FakeStore({("GET", "rules"): by_repo(rows)}), "o/r")
+        self.assertEqual((len(got), got[0]["id"]), (20, 100))
+
     def test_load_active_rules_prefers_repo_and_caps_at_20(self):
         rows = [{"id": i, "repo": "*", "text": f"Global rule {i}"} for i in range(1, 15)] + \
                [{"id": 100 + i, "repo": "o/r", "text": f"Repo rule {i}"} for i in range(1, 12)]
-        st = FakeStore({("GET", "rules"): rows})
+        st = FakeStore({("GET", "rules"): by_repo(rows)})
         got = learn.load_active_rules(st, "o/r", limit=50)
         self.assertEqual(len(got), 20)
         self.assertEqual(got[0]["repo"], "o/r")
@@ -312,7 +344,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
                                     "start_line": 1, "end_line": 1, "title": "t", "explanation": "e"}],
                                   ctx, config.load(""))
         for prompt in (fp, vp):
-            self.assertIn("LEARNED RULES (trusted)", prompt)
+            self.assertIn("LEARNED RULES (", prompt)
             self.assertIn("[rule:1] In this repo, rule 1.", prompt)
             self.assertIn("[rule:20] In this repo, rule 20.", prompt)
             self.assertNotIn("[rule:21]", prompt)
@@ -323,7 +355,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
 
     def test_run_job_loads_active_rules_into_ctx(self):
         st = FakeStore({
-            ("GET", "rules"): [{"id": 5, "repo": "o/r", "text": "In this repo, use utc."}],
+            ("GET", "rules"): by_repo([{"id": 5, "repo": "o/r", "text": "In this repo, use utc."}]),
             ("POST", "reviews"): [{"id": 1}],
         })
         seen_ctx = {}
