@@ -1,0 +1,107 @@
+"""Stationed Review on Modal.
+
+  POST /job  (X-SR-Signature: sha256=HMAC(SR_JOB_SECRET, body)) -> 202, review runs in its own container.
+
+Deploy: `modal deploy modal_app.py`. Secret `stationed-review` holds SR_JOB_SECRET and either
+CLAUDE_CODE_OAUTH_TOKEN (or CLAUDE_OAUTH_TOKEN_1..n, one picked per review) or ANTHROPIC_API_KEY (optionally ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN for Manifest).
+"""
+import hashlib
+import hmac
+import json
+import os
+import random
+import subprocess
+
+import modal
+
+try:
+    from fastapi import Request
+except ImportError:  # deploying from a machine without fastapi
+    Request = object
+
+from sr.modal_images import reviewer_image
+
+app = modal.App("stationed-review", image=reviewer_image())
+secret = modal.Secret.from_name("stationed-review")
+
+
+BLOCKED_MARKERS = ("oauth_not_allowed", "oauth authentication is currently not allowed", "subscription access")
+
+
+def org_blocks(token: str) -> bool:
+    """True when Anthropic refuses this subscription token because its org turned off Claude Code."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(
+        {"model": "claude-haiku-4-5", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).encode(),
+        headers={"Authorization": "Bearer " + token, "anthropic-version": "2023-06-01",
+                 "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode(errors="replace").lower()
+        except Exception:  # a probe problem must never stop the review from starting
+            return False
+        return e.code == 403 and any(m in body for m in BLOCKED_MARKERS)
+    except Exception:
+        pass
+    return False
+
+
+def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blocked=org_blocks) -> dict:
+    """Spread reviews over the subscriptions in CLAUDE_OAUTH_TOKEN_<n>, skipping ones whose org blocks Claude Code;
+    the reviewer only ever sees the one picked."""
+    pool = sorted(k for k in env if k.startswith("CLAUDE_OAUTH_TOKEN_") and env[k])
+    order = [env[k] for k in shuffle(pool)]
+    if order:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = next((t for t in order if not blocked(t)), order[0])
+    for k in pool:
+        env.pop(k)
+    return env
+
+
+def share_modal_socket(environ=os.environ):
+    """Let the `sr` user reach the container's Modal API socket (root-only by default) so sr-run can start
+    the verify Sandbox. Without it every verifier falls back to tracing."""
+    url = environ.get("MODAL_SERVER_URL", "")
+    if url.startswith("unix:"):
+        sock = "/" + url.split(":", 1)[1].lstrip("/")
+        subprocess.run(["chgrp", "sr", sock], check=False)
+        os.chmod(sock, 0o770)
+
+
+@app.function(secrets=[secret], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
+def review(job: dict):
+    """Runs as root only to hand the job to the unprivileged `sr` user."""
+    path = "/tmp/job.json"
+    with open(path, "w") as f:
+        json.dump(job, f)
+    os.chmod(path, 0o600)
+    subprocess.run(["chown", "sr", path], check=True)
+    env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
+    env.pop("SR_JOB_SECRET", None)
+    pick_claude_token(env)
+    share_modal_socket()
+    subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
+                   cwd="/opt/stationed-review", env=env, check=False)
+
+
+@app.function(secrets=[secret], min_containers=0)
+@modal.fastapi_endpoint(method="POST", label="stationed-review-job")
+async def job(request: Request):
+    from fastapi.responses import JSONResponse
+    from sr.run import validate
+    body = await request.body()
+    want = "sha256=" + hmac.new(os.environ["SR_JOB_SECRET"].encode(), body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(want, request.headers.get("x-sr-signature", "")):
+        return JSONResponse({"error": "bad signature"}, status_code=401)
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return JSONResponse({"error": "bad json"}, status_code=400)
+    bad = validate(data)
+    if bad:
+        return JSONResponse({"error": "invalid fields", "fields": bad}, status_code=400)
+    call = review.spawn(data)
+    return JSONResponse({"queued": call.object_id}, status_code=202)
