@@ -13,6 +13,7 @@ DEFAULTS = {
     "verify_model": "",
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
     "verify": {"enabled": True, "setup": [], "test": ""},
+    "eval": {"judge_openai_model": "gpt-4.1", "judge_claude_model": "sonnet"},
 }
 TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}

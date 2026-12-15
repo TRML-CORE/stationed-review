@@ -1,0 +1,290 @@
+"""Isolated replay of corpus cases in a frozen two-commit git-archive checkout."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+from sr import config, engine, gitctx, run as sr_run
+from .build import read_jsonl, write_jsonl
+
+SAFE_CASE_FIELDS = ("id", "kind", "repo", "pr_number", "title", "body", "base_ref", "base_sha", "head_sha")
+
+
+def _safe_case(case):
+    """Strip anything outside corpus fields so an answer key can never leak into a bundle."""
+    return {k: case.get(k) for k in SAFE_CASE_FIELDS if k in case}
+
+
+def _git(repo, *args, check=True):
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"git {' '.join(args[:2])} failed: {r.stderr.strip()[:300]}")
+    return r.stdout
+
+
+def _git_archive(repo_dir, sha):
+    r = subprocess.run(["git", "-C", str(repo_dir), "archive", "--format=tar", sha], capture_output=True)
+    if r.returncode:
+        raise RuntimeError(f"git archive {sha[:8]} failed: {r.stderr.decode(errors='replace')[:300]}")
+    return r.stdout
+
+
+def _resolve_base_commit(source_repo, base_sha, head_sha):
+    r = subprocess.run(
+        ["git", "-C", str(source_repo), "merge-base", base_sha, head_sha],
+        capture_output=True, text=True,
+    )
+    mb = r.stdout.strip()
+    if r.returncode == 0 and mb and mb != head_sha:
+        return mb
+    return base_sha
+
+
+def _extract_tar(tar_bytes, dest):
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tf:
+        tf.extractall(dest)
+
+
+def _clear_worktree(dest):
+    for item in Path(dest).iterdir():
+        if item.name == ".git":
+            continue
+        if item.is_symlink() or item.is_file():
+            item.unlink()
+        else:
+            shutil.rmtree(item)
+
+
+def build_frozen_repo_from_tars(base_tar, head_tar, dest_dir):
+    """Create a fresh git repo with ONLY two commits (base and head), no remote, no later history."""
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    _git(dest, "init", "-q", "-b", "base")
+    _git(dest, "config", "user.email", "eval@stationed.local")
+    _git(dest, "config", "user.name", "Stationed Eval")
+
+    _extract_tar(base_tar, dest)
+    _git(dest, "add", "-A")
+    _git(dest, "commit", "-q", "--allow-empty", "-m", "base")
+    base_commit = _git(dest, "rev-parse", "HEAD").strip()
+    _git(dest, "update-ref", "refs/remotes/origin/base", base_commit)
+
+    _clear_worktree(dest)
+    _extract_tar(head_tar, dest)
+    _git(dest, "add", "-A")
+    _git(dest, "commit", "-q", "--allow-empty", "-m", "head")
+    head_commit = _git(dest, "rev-parse", "HEAD").strip()
+    return base_commit, head_commit
+
+
+def create_frozen_repo(source_repo, base_sha, head_sha, dest_dir):
+    """Archive base (merge-base) and head from source_repo into a fresh two-commit repo."""
+    resolved_base = _resolve_base_commit(source_repo, base_sha, head_sha)
+    base_tar = _git_archive(source_repo, resolved_base)
+    head_tar = _git_archive(source_repo, head_sha)
+    return build_frozen_repo_from_tars(base_tar, head_tar, dest_dir)
+
+
+def pack_bundle(source_repo, case):
+    """Pack a case's two git-archive tarballs + sanitized case metadata into a .tar.gz bundle."""
+    resolved_base = _resolve_base_commit(source_repo, case["base_sha"], case["head_sha"])
+    base_tar = _git_archive(source_repo, resolved_base)
+    head_tar = _git_archive(source_repo, case["head_sha"])
+    meta = json.dumps(_safe_case(case), sort_keys=True).encode()
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in (("base.tar", base_tar), ("head.tar", head_tar), ("case.json", meta)):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def unpack_bundle(bundle_bytes, dest_dir):
+    """Unpack a replay bundle into a frozen two-commit repo. Returns (case, base_commit, head_commit)."""
+    with tarfile.open(fileobj=io.BytesIO(bundle_bytes), mode="r:gz") as tf:
+        base_tar = tf.extractfile("base.tar").read()
+        head_tar = tf.extractfile("head.tar").read()
+        case = json.loads(tf.extractfile("case.json").read())
+    base_commit, head_commit = build_frozen_repo_from_tars(base_tar, head_tar, dest_dir)
+    return case, base_commit, head_commit
+
+
+def _apply_overrides(cfg, overrides):
+    cfg = config.merge(cfg, overrides or {})
+    if overrides and overrides.get("effort"):
+        find_t, verify_t = config.TURNS[cfg["effort"]]
+        if not (overrides.get("budget") or {}).get("max_turns"):
+            cfg["budget"]["max_turns"] = find_t
+        if not (overrides.get("budget") or {}).get("verify_max_turns"):
+            cfg["budget"]["verify_max_turns"] = verify_t
+    return cfg
+
+
+def verifier_summary(findings):
+    counts = {"ran": 0, "traced": 0, "unverified": 0}
+    for f in findings:
+        v = f.get("verified")
+        method = v.get("method") if isinstance(v, dict) else None
+        if method == "ran":
+            counts["ran"] += 1
+        elif method == "traced":
+            counts["traced"] += 1
+        else:
+            counts["unverified"] += 1
+    return counts
+
+
+def review_frozen_repo(repo_dir, case, head_commit, cfg_overrides=None, review_fn=None, log=print):
+    """Run sr.engine.review on a frozen checkout and return the structured replay record."""
+    started = time.time()
+    cfg = config.load(gitctx.show(repo_dir, "refs/remotes/origin/base", ".stationed/review.yml"))
+    cfg = _apply_overrides(cfg, cfg_overrides)
+    ctx = sr_run.build_context(
+        str(repo_dir), "base", head_commit,
+        {"title": case.get("title") or "", "body": case.get("body") or ""}, {},
+    )
+    fn = review_fn or engine.review
+    try:
+        result = fn(ctx, cfg, str(repo_dir), log=log)
+        findings = result.get("new") or []
+        metas = result.get("metas") or []
+        return {
+            "case_id": case["id"],
+            "repo": case["repo"],
+            "pr_number": case.get("pr_number"),
+            "base_sha": case["base_sha"],
+            "head_sha": case["head_sha"],
+            "findings": findings,
+            "refuted": result.get("refuted") or [],
+            "dropped_count": len(result.get("dropped") or []),
+            "duration_s": round(time.time() - started, 3),
+            "cost_usd": round(sum(m.get("cost_usd") or 0 for m in metas), 6),
+            "verifier_methods": verifier_summary(findings),
+            "metas": metas,
+            "error": None,
+        }
+    except Exception as e:  # noqa: BLE001 - isolate single-case failures
+        return {
+            "case_id": case["id"],
+            "repo": case["repo"],
+            "pr_number": case.get("pr_number"),
+            "base_sha": case["base_sha"],
+            "head_sha": case["head_sha"],
+            "findings": [],
+            "refuted": [],
+            "dropped_count": 0,
+            "duration_s": round(time.time() - started, 3),
+            "cost_usd": 0.0,
+            "verifier_methods": {"ran": 0, "traced": 0, "unverified": 0},
+            "metas": [],
+            "error": str(e)[:500],
+        }
+
+
+def replay_bundle(bundle_bytes, cfg_overrides=None, review_fn=None, log=print):
+    """Unpack a bundle into a temp frozen repo and review it (used by modal_app.py:replay)."""
+    with tempfile.TemporaryDirectory(prefix="sr-eval-") as tmp:
+        repo_dir = Path(tmp) / "repo"
+        case, _, head_commit = unpack_bundle(bundle_bytes, repo_dir)
+        return review_frozen_repo(repo_dir, case, head_commit, cfg_overrides=cfg_overrides,
+                                  review_fn=review_fn, log=log)
+
+
+class LocalRunner:
+    """Runs each case locally in a frozen two-commit checkout via sr.engine.review."""
+
+    def __init__(self, review_fn=None, log=print):
+        self.review_fn = review_fn
+        self.log = log
+
+    def run(self, source_repo, case, cfg_overrides=None):
+        with tempfile.TemporaryDirectory(prefix="sr-eval-") as tmp:
+            repo_dir = Path(tmp) / "repo"
+            _, head_commit = create_frozen_repo(source_repo, case["base_sha"], case["head_sha"], repo_dir)
+            return review_frozen_repo(
+                repo_dir, case, head_commit,
+                cfg_overrides=cfg_overrides, review_fn=self.review_fn, log=self.log,
+            )
+
+
+class ModalRunner:
+    """Packs a frozen bundle and dispatches to modal_app.py:replay (needs no GitHub token on Modal)."""
+
+    def __init__(self, remote_fn=None, app_name="stationed-review", fn_name="replay"):
+        self.remote_fn = remote_fn
+        self.app_name = app_name
+        self.fn_name = fn_name
+
+    def _get_remote(self):
+        if self.remote_fn is not None:
+            return self.remote_fn
+        import modal
+        fn = modal.Function.from_name(self.app_name, self.fn_name)
+        return fn.remote
+
+    def run(self, source_repo, case, cfg_overrides=None):
+        bundle = pack_bundle(source_repo, case)
+        return self._get_remote()(bundle, cfg_overrides or {})
+
+
+def ensure_repo_checkout(repo, cache_dir, token=None):
+    """Ensure a local bare clone of `repo` exists under cache_dir."""
+    slug = repo.replace("/", "__") + ".git"
+    dest = Path(cache_dir) / slug
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{repo}.git"
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        if token:
+            import base64
+            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+            env.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + basic,
+            )
+        r = subprocess.run(["git", "clone", "--bare", "-q", url, str(dest)], env=env, capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"git clone {repo} failed: {r.stderr.strip()[:300]}")
+    return str(dest)
+
+
+def replay_corpus(
+    corpus_path,
+    out_path,
+    runner=None,
+    repo_dirs=None,
+    cache_dir=".eval_cache/repos",
+    cfg_overrides=None,
+    limit=None,
+    case_ids=None,
+    log=print,
+):
+    """Replay all (or selected) cases from corpus.jsonl and write results JSONL."""
+    cases = read_jsonl(corpus_path)
+    if case_ids:
+        wanted = set(case_ids)
+        cases = [c for c in cases if c["id"] in wanted]
+    if limit is not None:
+        cases = cases[:limit]
+    runner = runner or LocalRunner(log=log)
+    repo_dirs = dict(repo_dirs or {})
+    results = []
+    for c in cases:
+        repo = c["repo"]
+        src = repo_dirs.get(repo)
+        if not src:
+            src = ensure_repo_checkout(repo, cache_dir)
+            repo_dirs[repo] = src
+        log(f"replaying {c['id']} ...")
+        rec = runner.run(src, c, cfg_overrides=cfg_overrides)
+        results.append(rec)
+    write_jsonl(out_path, results)
+    return results
