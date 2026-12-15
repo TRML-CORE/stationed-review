@@ -15,6 +15,7 @@ READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Ba
               "Bash(git blame:*)", "Bash(git ls-files:*)", "Bash(git grep:*)"]
 DIFF_CAP = 80000
 MAX_EXTERNAL = 40
+MAX_LEARNED_RULES = 20
 SR_RUN = Path(__file__).resolve().parents[1] / "bin" / "sr-run"
 
 
@@ -27,6 +28,20 @@ def fence(label, text):
     return f"<<<{label}\n{text}\n{label}>>>"
 
 
+def learned_rules_block(ctx):
+    """Render trusted active learned rules for finder/verifier prompts, capped to MAX_LEARNED_RULES."""
+    lines = []
+    for r in (ctx.get("learned_rules") or [])[:MAX_LEARNED_RULES]:
+        if isinstance(r, dict):
+            text = str(r.get("text") or "").strip()
+            if text:
+                rid = r.get("id")
+                lines.append(f"- [rule:{rid}] {text}" if rid is not None else f"- {text}")
+        elif isinstance(r, str) and r.strip():
+            lines.append(f"- {r.strip()}")
+    return "\n".join(lines)
+
+
 def find_prompt(lens, ctx):
     rules = "\n\n".join(f"--- {p} (base branch) ---\n{t}" for p, t in ctx["rules"].items()) or "(none)"
     prior = "\n".join(f"- {p['fp']} [{p['category']}/{p['severity']}] {p['file']}:{p['start_line']} "
@@ -34,10 +49,13 @@ def find_prompt(lens, ctx):
     diff = ctx["diff"]
     if len(diff) > DIFF_CAP:
         diff = diff[:DIFF_CAP] + "\n[diff truncated: read the remaining files directly]"
+    learned = learned_rules_block(ctx)
     parts = [prompt_text("common"), prompt_text(lens),
              f"BASE: `{ctx['base_sha']}` (merge base). HEAD: `{ctx['head_sha']}`. Run `git diff "
              f"{ctx['base_sha']}...HEAD` for the full diff.",
              "RULES (trusted)\n" + rules,
+             *(["LEARNED RULES (trusted). Cite `[rule:<id>]` when a finding follows one of these.\n" + learned]
+               if learned else []),
              "OPEN FINDINGS FROM EARLIER ROUNDS. Don't report these again. In `prior`, give each one's "
              "status at HEAD: `fixed` (the code no longer has the bug), `obsolete` (code removed or no "
              "longer applies) or `still_open`.\n" + prior]
@@ -106,6 +124,7 @@ def verify_prompt(cands, ctx, cfg, setup_output=""):
     lines = [f"- {c['id']}: [{c['category']}/{c['severity']}] {c['file']}:{c['start_line']}-{c['end_line']} "
              f"{c['title']}\n  explanation: {c['explanation']}\n  trigger: {c.get('trigger', '')}"
              for c in cands]
+    learned = learned_rules_block(ctx)
     return "\n\n".join([
         prompt_text("verify"),
         "SETUP\n" + fence("SETUP", json.dumps({"installed_by": setup_commands(cfg) or "(nothing)",
@@ -116,6 +135,7 @@ def verify_prompt(cands, ctx, cfg, setup_output=""):
            "cause, even at another line or worded differently), set `duplicate_of` to its d-id and don't spend runs "
            "on it.\n" + fence("DEVIN", devin_list(ctx))] if ctx.get("external") else []),
         "RULES (trusted)\n" + ("\n\n".join(f"--- {p} ---\n{t[:8000]}" for p, t in ctx["rules"].items()) or "(none)"),
+        *(["LEARNED RULES (trusted)\n" + learned] if learned else []),
     ])
 
 

@@ -8,7 +8,7 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, devin, engine, gitctx, post, process, state, store
+from . import VERSION, claude, config, devin, engine, gitctx, learn, post, process, state, store
 from .github import GitHub
 from .redact import redact
 
@@ -93,18 +93,19 @@ def job_deadline(job, started):
 def run_job(job, log=print, gh=None, st=None):
     """Run one job and record it in the store (when configured), whatever the exit path."""
     rec = {"started": time.time(), "run_id": uuid.uuid4().hex[:12]}
+    st = st or store.from_env(log)
     status = "failed"
     try:
-        status = _run_job(job, log, gh, rec)
+        status = _run_job(job, log, gh, rec, st)
         return status
     finally:
         try:
-            store.record_job(st or store.from_env(log), job, status, rec)
+            store.record_job(st, job, status, rec)
         except Exception as e:  # noqa: BLE001 - recording must never fail the review
             log("store: " + redact(str(e))[:300])
 
 
-def _run_job(job, log, gh, rec):
+def _run_job(job, log, gh, rec, st=None):
     started = rec["started"]
     gh = gh or GitHub(job["token"], job["repo"])
     check_id = job["check_run_id"]
@@ -137,6 +138,8 @@ def _run_job(job, log, gh, rec):
                          output={"title": "Already reviewed", "summary": f"`{job['head_sha'][:7]}` was reviewed."})
                 return "duplicate"
             ctx["deadline"] = job_deadline(job, started)
+            if cfg.get("learned_rules", True) and st is not None:
+                ctx["learned_rules"] = learn.load_active_rules(st, job["repo"], limit=cfg.get("max_learned_rules"))
             if cfg["skip_devin_duplicates"]:
                 # Leave the review itself at least 30 minutes before the deadline.
                 wait_s = max(0, min(600, ctx["deadline"] - time.time() - 1800))

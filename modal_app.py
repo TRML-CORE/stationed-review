@@ -86,6 +86,14 @@ def outcomes():
     sync.cron()
 
 
+@app.function(secrets=[secret], schedule=modal.Period(days=7), timeout=1800)
+def learn():
+    """Weekly: distil stored feedback into learned review rules and update their lifecycle."""
+    pick_claude_token(os.environ)
+    from sr import learn as learner
+    learner.cron()
+
+
 @app.function(secrets=[secret], min_containers=0)
 @modal.fastapi_endpoint(method="POST", label="stationed-review-job")
 async def job(request: Request):
