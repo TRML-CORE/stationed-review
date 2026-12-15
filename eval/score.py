@@ -258,14 +258,9 @@ def score_case(case_id, replay_rec, key_rec, judge):
             matched_valid_indices.add(idx)
         incident_matches.append({"key_id": item.get("key_id"), **m})
 
-    human_matches = []
-    for item in human_items:
-        m = match_key_item(judge, item, engine_findings)
-        idx = m["matched_finding_index"]
-        if m["verdict"] in ("hit", "partial") and idx is not None:
-            matched_indices.add(idx)
-            matched_valid_indices.add(idx)
-        human_matches.append({"key_id": item.get("key_id"), **m})
+    # Human comments include style notes, so a match alone doesn't make a finding valid; the judge decides.
+    human_matches = [{"key_id": item.get("key_id"), **match_key_item(judge, item, engine_findings)}
+                     for item in human_items]
 
     engine_only = []
     engine_only_valid = 0
