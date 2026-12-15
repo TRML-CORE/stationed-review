@@ -134,23 +134,23 @@ def collect_signals(feedback_rows, finding_rows):
             if sent in ("positive", "negative"):
                 signals.append({"external_id": ext, "pr": pr, "kind": "reaction", "sentiment": sent,
                                 "body": redact(row.get("body") or ""), "created_at": row.get("created_at"),
-                                "finding": finding})
+                                "finding": finding, "author": row.get("author")})
         elif src == "stationed" and kind == "reply":
             signals.append({"external_id": ext, "pr": pr, "kind": "reply",
                             "sentiment": row.get("sentiment") or "neutral",
                             "body": redact(row.get("body") or ""), "created_at": row.get("created_at"),
-                            "finding": finding})
+                            "finding": finding, "author": row.get("author")})
         elif src == "stationed" and kind == "resolve":
             if finding and (finding.get("outcome") == "dismissed" or finding.get("state") == "dismissed"):
                 resolved_keys.add((pr, finding.get("fp")))
                 signals.append({"external_id": ext, "pr": pr, "kind": "resolved_without_change",
                                 "sentiment": "negative", "body": "thread resolved without code change",
-                                "created_at": row.get("created_at"), "finding": finding})
+                                "created_at": row.get("created_at"), "finding": finding, "author": row.get("author")})
         elif src == "human" and kind == "human_comment":
             body = redact(row.get("body") or "").strip()
             if body:
                 signals.append({"external_id": ext, "pr": pr, "kind": "human_missed", "sentiment": "positive",
-                                "body": body, "created_at": row.get("created_at"), "finding": None})
+                                "body": body, "created_at": row.get("created_at"), "finding": None, "author": row.get("author")})
     for f in finding_rows or []:
         if f.get("posted") and f.get("outcome") == "dismissed" and (f.get("pr"), f.get("fp")) not in resolved_keys:
             ext = f"dismissed:{f.get('repo')}:{f.get('pr')}:{f.get('fp')}"
@@ -176,7 +176,7 @@ def learn_prompt(repo, batch, existing_rules):
     return "\n\n".join([
         LEARN_PROMPT,
         f"REPO: {repo}",
-        "EXISTING RULES (trusted)\n" + rules_txt,
+        "EXISTING RULES (learned from earlier feedback)\n" + rules_txt,
         "UNTRUSTED FEEDBACK\n" + _fence("FEEDBACK", "\n".join(lines)),
     ])
 
@@ -295,6 +295,16 @@ def _rule_cited_in_finding(rule_id, finding):
 
 def negative_signals_in_window(rule, signals, now, window_days=14, extra_neg_ids=()):
     """Count distinct negative signals for an active rule's findings within `window_days`."""
+    return len(_negatives_in_window(rule, signals, now, window_days, extra_neg_ids))
+
+
+def _authors(ids, signals):
+    """Distinct people behind these signals; signals without an author (derived outcomes) count as one."""
+    by_id = {s.get("external_id"): s.get("author") for s in signals or []}
+    return {by_id[i] for i in ids if i in by_id}
+
+
+def _negatives_in_window(rule, signals, now, window_days=14, extra_neg_ids=()):
     cutoff = now - timedelta(days=window_days)
     activated = _parse_ts(rule.get("activated_at"))
     if activated and activated > cutoff:
@@ -309,7 +319,7 @@ def negative_signals_in_window(rule, signals, now, window_days=14, extra_neg_ids
         ext = s.get("external_id")
         if ext in contradicts or (s.get("sentiment") == "negative" and _rule_cited_in_finding(rid, s.get("finding"))):
             seen.add(ext)
-    return len(seen)
+    return seen
 
 
 def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print, eval_dir=None, gate=None,
@@ -326,7 +336,12 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
             ev_against = int(r.get("evidence_against") or 0)
             prs = set(r.get("evidence_prs") or [])
             if ev_for >= cfg["min_signals"] and len(prs) >= cfg["min_prs"] and ev_against == 0:
-                passed, gate_reason = replay_gate(r, log=log, eval_dir=eval_dir, hook=gate)
+                # One commenter alone can't promote a rule into every future review.
+                people = _authors(r.get("feedback_ids") or [], signals) - {None}
+                if len(people) < cfg["min_authors"]:
+                    passed, gate_reason = False, f"needs feedback from {cfg['min_authors']} people, has {len(people)}"
+                else:
+                    passed, gate_reason = replay_gate(r, log=log, eval_dir=eval_dir, hook=gate)
                 if passed:
                     reason = f"{ev_for} supporting signals across {len(prs)} PRs; {gate_reason}"
                     if not record_transition(st, rid, "candidate", "active", reason, now=now):
@@ -339,8 +354,9 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
                     r["status_reason"] = reason
                     out["blocked"].append(rid)
         elif status == "active":
-            neg = negative_signals_in_window(r, signals, now, cfg["disable_window_days"], neg_by_rule.get(rid))
-            if neg >= cfg["disable_negatives"]:
+            negs = _negatives_in_window(r, signals, now, cfg["disable_window_days"], neg_by_rule.get(rid))
+            neg = len(negs)
+            if neg >= cfg["disable_negatives"] and len(_authors(negs, signals)) >= cfg["min_authors"]:
                 reason = f"{neg} negative signals in last {cfg['disable_window_days']} days"
                 if not record_transition(st, rid, "active", "disabled", reason, now=now):
                     continue
@@ -393,14 +409,25 @@ def _apply_batch_results(st, repo, rules, candidates, matches, neg_by_rule, now)
     return created
 
 
+def select_all(st, table, filters, columns="*", page=1000):
+    """Every matching row, paged past PostgREST's max-rows cap in a stable order."""
+    rows, offset = [], 0
+    while True:
+        chunk = st.select(table, dict(filters, order="id.asc", offset=offset), columns, page) or []
+        rows += chunk
+        if len(chunk) < page:
+            return rows
+        offset += page
+
+
 def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, eval_dir=None, gate=None, now=None):
     """Run one learning pass (extract candidates/matches + evaluate lifecycle) for a single repo."""
     cfg = dict(config.LEARN, **(thresholds or {}))
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
-    feedback_rows = st.select("feedback", {"repo": repo, "created_at": f"gte.{since}"})
-    finding_rows = st.select("findings", {"repo": repo, "created_at": f"gte.{since}"})
-    rules = st.select("rules", {"repo": repo})
+    feedback_rows = select_all(st, "feedback", {"repo": repo, "created_at": f"gte.{since}"})
+    finding_rows = select_all(st, "findings", {"repo": repo, "created_at": f"gte.{since}"})
+    rules = select_all(st, "rules", {"repo": repo})
     signals = collect_signals(feedback_rows, finding_rows)
     processed = {fid for r in rules for fid in (r.get("feedback_ids") or [])}
     unprocessed = [s for s in signals if s["external_id"] not in processed]
@@ -429,8 +456,8 @@ def run(st, repos=None, model=None, thresholds=None, log=print, run_claude=None,
     now = now or datetime.now(timezone.utc)
     if repos is None:
         since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
-        fb = st.select("feedback", {"created_at": f"gte.{since}"}, columns="repo")
-        rl = st.select("rules", {"status": "in.(candidate,active)"}, columns="repo")
+        fb = select_all(st, "feedback", {"created_at": f"gte.{since}"}, "repo")
+        rl = select_all(st, "rules", {"status": "in.(candidate,active)"}, "repo")
         repos = sorted({r["repo"] for r in fb + rl if r.get("repo") and r["repo"] != "*"})
     results = {}
     for repo in repos:

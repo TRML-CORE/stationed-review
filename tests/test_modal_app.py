@@ -33,3 +33,25 @@ class ShareModalSocket(unittest.TestCase):
             chmod.assert_called_once_with("/run/modal.sock", 0o770)
             modal_app.share_modal_socket({"MODAL_SERVER_URL": "https://api.modal.com"})
             run.assert_called_once()
+
+
+@unittest.skipIf(modal_app is None, "modal not installed")
+class RecordReview(unittest.TestCase):
+    def test_root_records_the_job_file_with_its_own_store(self):
+        import json, os, tempfile
+        from unittest import mock
+        from sr import store
+        job = {"repo": "o/r", "number": 3}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "r.json")
+            json.dump({"status": "posted", "rec": {"run_id": "x", "store": True}}, open(path, "w"))
+            with mock.patch.object(store, "record_job") as rj:
+                modal_app.record_review(job, path, environ={"SR_STORE_URL": "https://s", "SR_STORE_KEY": "k"})
+                modal_app.record_review(job, os.path.join(d, "missing.json"), environ={})
+        self.assertEqual(rj.call_args_list[0].args[2:], ("posted", {"run_id": "x", "store": True}))
+        self.assertEqual(rj.call_args_list[1].args[2], "failed")
+        self.assertIsNone(rj.call_args_list[1].args[0])
+
+    def test_redacts_new_supabase_secret_keys(self):
+        from sr.redact import redact
+        self.assertNotIn("sb_secret_", redact("key sb_secret_" + "a" * 30))
