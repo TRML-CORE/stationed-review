@@ -45,6 +45,8 @@ def main(argv=None):
     r.add_argument("--no-verify", action="store_true")
     r.add_argument("--limit", type=int)
     r.add_argument("--case", action="append", default=[], help="Filter to specific case id(s)")
+    r.add_argument("--jobs", type=int, default=1, help="Cases replayed in parallel")
+    r.add_argument("--modal-app", default="stationed-review", help="Deployed Modal app holding `replay`")
 
     rb = sub.add_parser("replay-bundle", help="Replay a single uploaded bundle (used by modal_app.py:replay)")
     rb.add_argument("bundle", help="Path to bundle .tar.gz")
@@ -68,6 +70,7 @@ def main(argv=None):
             page_size=a.page_size,
             repo_dirs=_parse_repo_dirs(a.repo_dir),
             log=lambda m: print(m, file=sys.stderr),
+            jobs=a.jobs,
         )
         print(json.dumps(info, indent=2))
         return
@@ -83,7 +86,7 @@ def main(argv=None):
         if a.no_verify:
             overrides["verify"] = {"enabled": False}
         runner = (
-            replay.ModalRunner()
+            replay.ModalRunner(app_name=a.modal_app)
             if a.runner == "modal"
             else replay.LocalRunner(log=lambda m: print(m, file=sys.stderr))
         )

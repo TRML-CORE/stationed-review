@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from sr import config, engine, gitctx, run as sr_run
@@ -272,6 +273,7 @@ def replay_corpus(
     limit=None,
     case_ids=None,
     log=print,
+    jobs=1,
 ):
     """Replay all (or selected) cases from corpus.jsonl and write results JSONL."""
     cases = read_jsonl(corpus_path)
@@ -282,15 +284,19 @@ def replay_corpus(
         cases = cases[:limit]
     runner = runner or LocalRunner(log=log)
     repo_dirs = dict(repo_dirs or {})
-    results = []
     for c in cases:
-        repo = c["repo"]
-        src = repo_dirs.get(repo)
-        if not src:
-            src = ensure_repo_checkout(repo, cache_dir)
-            repo_dirs[repo] = src
+        if c["repo"] not in repo_dirs:
+            repo_dirs[c["repo"]] = ensure_repo_checkout(c["repo"], cache_dir)
+
+    def one(c):
         log(f"replaying {c['id']} ...")
-        rec = runner.run(src, c, cfg_overrides=cfg_overrides)
-        results.append(rec)
+        try:
+            return runner.run(repo_dirs[c["repo"]], c, cfg_overrides=cfg_overrides)
+        except Exception as e:  # noqa: BLE001 - one failed case must not lose the others
+            log(f"{c['id']} failed: {e}")
+            return {"case_id": c["id"], "status": "failed", "error": str(e)[:500]}
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        results = list(pool.map(one, cases))
     write_jsonl(out_path, results)
     return results
