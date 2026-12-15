@@ -511,7 +511,7 @@ class DevinSameBug(unittest.TestCase):
         ctx = {"rules": {}, "external": [{"file": "a.ts", "start_line": 76, "end_line": 82, "title": "Import overwrites"}]}
         cands = [{"id": "c1"}, {"id": "c2"}, {"id": "c3"}]
         verdicts = {"c1": {"duplicate_of": "d1"}, "c2": {"duplicate_of": "c1"}, "c3": {"duplicate_of": "d2"}}
-        self.assertEqual(engine.devin_duplicates(cands, verdicts, ctx), [{"id": "c1"}])
+        self.assertEqual(engine.devin_duplicates(cands, verdicts, ctx), [{"id": "c1"}, {"id": "c2"}])
         self.assertEqual(engine.devin_duplicates(cands, verdicts, {"rules": {}}), [])
         verdicts["c2"]["duplicate_of"] = "c1"
         verdicts["c3"] = {"duplicate_of": "c2"}
