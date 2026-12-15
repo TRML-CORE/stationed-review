@@ -4,6 +4,8 @@
 
 Deploy: `modal deploy modal_app.py`. Secret `stationed-review` holds SR_JOB_SECRET and either
 CLAUDE_CODE_OAUTH_TOKEN (or CLAUDE_OAUTH_TOKEN_1..n, one picked per review) or ANTHROPIC_API_KEY (optionally ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN for Manifest).
+Optional: SR_STORE_URL + SR_STORE_KEY (Supabase, schema stationed_review) record reviews; SR_GITHUB_TOKEN lets the
+hourly `outcomes` cron sync thread outcomes. Without them both steps are skipped.
 """
 import hashlib
 import hmac
@@ -71,9 +73,17 @@ def review(job: dict):
     subprocess.run(["chown", "sr", path], check=True)
     env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
     env.pop("SR_JOB_SECRET", None)
+    env.pop("SR_GITHUB_TOKEN", None)
     pick_claude_token(env)
     subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
                    cwd="/opt/stationed-review", env=env, check=False)
+
+
+@app.function(secrets=[secret], schedule=modal.Period(hours=1), timeout=1800)
+def outcomes():
+    """Hourly: sync PR outcomes and feedback into the store, then run the detectors."""
+    from sr import outcomes as sync
+    sync.cron()
 
 
 @app.function(secrets=[secret], min_containers=0)
