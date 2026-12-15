@@ -232,7 +232,8 @@ def sync_pr(st, gh, repo, number, log=print):
 
 
 def sync_all(st, token, log=print, github=GitHub):
-    prs = st.select("prs", {"state": "open", "order": "last_review_at.desc"}, limit=MAX_PRS)
+    # Least recently synced first, so PRs beyond MAX_PRS rotate in instead of starving.
+    prs = st.select("prs", {"state": "open", "order": "synced_at.asc.nullsfirst"}, limit=MAX_PRS)
     clients = {}
     for p in prs:
         gh = clients.setdefault(p["repo"], github(token, p["repo"]))
