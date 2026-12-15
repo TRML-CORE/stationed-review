@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sr import config, engine, gitctx, run as sr_run
 from .build import read_jsonl, write_jsonl
+from .config import load_config, resolve_token
 
 SAFE_CASE_FIELDS = ("id", "kind", "repo", "pr_number", "title", "body", "base_ref", "base_sha", "head_sha")
 
@@ -261,6 +262,19 @@ class ModalRunner:
         return self._get_remote()(bundle, cfg_overrides or {})
 
 
+def _git_env(token=None):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if token:
+        import base64
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        env.update(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + basic,
+        )
+    return env
+
+
 def ensure_repo_checkout(repo, cache_dir, token=None):
     """Ensure a local bare clone of `repo` exists under cache_dir."""
     slug = repo.replace("/", "__") + ".git"
@@ -268,19 +282,28 @@ def ensure_repo_checkout(repo, cache_dir, token=None):
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/{repo}.git"
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-        if token:
-            import base64
-            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-            env.update(
-                GIT_CONFIG_COUNT="1",
-                GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
-                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + basic,
-            )
-        r = subprocess.run(["git", "clone", "--bare", "-q", url, str(dest)], env=env, capture_output=True, text=True)
+        r = subprocess.run(["git", "clone", "--bare", "-q", url, str(dest)], env=_git_env(token),
+                           capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(f"git clone {repo} failed: {r.stderr.strip()[:300]}")
     return str(dest)
+
+
+def ensure_case_commits(repo_dir, case, token=None):
+    """Fetch base/head commits a cached clone lacks (newer pushes, deleted squash-merged PR heads)."""
+    env = _git_env(token)
+    for sha in (case.get("base_sha"), case.get("head_sha")):
+        if not sha or not subprocess.run(["git", "-C", repo_dir, "cat-file", "-e", f"{sha}^{{commit}}"],
+                                         capture_output=True).returncode:
+            continue
+        refs = [sha]
+        if case.get("pr_number"):
+            refs.append(f"+refs/pull/{case['pr_number']}/head:refs/pull/{case['pr_number']}/head")
+        for ref in refs:
+            subprocess.run(["git", "-C", repo_dir, "fetch", "-q", "origin", ref], env=env, capture_output=True)
+            if not subprocess.run(["git", "-C", repo_dir, "cat-file", "-e", f"{sha}^{{commit}}"],
+                                  capture_output=True).returncode:
+                break
 
 
 def replay_corpus(
@@ -294,6 +317,7 @@ def replay_corpus(
     case_ids=None,
     log=print,
     jobs=1,
+    config_path=None,
 ):
     """Replay all (or selected) cases from corpus.jsonl and write results JSONL."""
     cases = read_jsonl(corpus_path)
@@ -304,9 +328,15 @@ def replay_corpus(
         cases = cases[:limit]
     runner = runner or LocalRunner(log=log)
     repo_dirs = dict(repo_dirs or {})
+    cached = set()
+    entries = {e["repo"]: e for e in load_config(config_path).get("repos") or []}
     for c in cases:
         if c["repo"] not in repo_dirs:
-            repo_dirs[c["repo"]] = ensure_repo_checkout(c["repo"], cache_dir)
+            token = resolve_token(entries.get(c["repo"]))
+            repo_dirs[c["repo"]] = ensure_repo_checkout(c["repo"], cache_dir, token=token)
+            cached.add(c["repo"])
+        if c["repo"] in cached:
+            ensure_case_commits(repo_dirs[c["repo"]], c, token=resolve_token(entries.get(c["repo"])))
 
     def one(c):
         log(f"replaying {c['id']} ...")

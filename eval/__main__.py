@@ -46,6 +46,7 @@ def main(argv=None):
     r.add_argument("--limit", type=int)
     r.add_argument("--case", action="append", default=[], help="Filter to specific case id(s)")
     r.add_argument("--jobs", type=int, default=1, help="Cases replayed in parallel")
+    r.add_argument("--config", help="Corpus config used by build (for per-repo token_env)")
     r.add_argument("--modal-app", default="stationed-review", help="Deployed Modal app holding `replay`")
 
     rb = sub.add_parser("replay-bundle", help="Replay a single uploaded bundle (used by modal_app.py:replay)")
@@ -99,6 +100,8 @@ def main(argv=None):
             limit=a.limit,
             case_ids=a.case or None,
             log=lambda m: print(m, file=sys.stderr),
+            jobs=a.jobs,
+            config_path=a.config,
         )
         print(json.dumps({"replayed": len(results), "out": a.out}, indent=2))
         return
