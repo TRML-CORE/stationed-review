@@ -315,13 +315,14 @@ def _best_entry(entries):
     return max(entries, key=lambda e: (KIND_RANK.get(e["kind"], 0), bool(e["output"].strip()), len(e["evidence"])))
 
 
-def aggregate_votes(cands, vote_maps):
+def aggregate_votes(cands, vote_maps, total=None):
     """Combine independent verifier passes: majority confirms, concrete ran refutation beats traced confirmations."""
     if not vote_maps:
         return {}
     norm_maps = [{k: normalize_verdict(dict(v, id=k)) for k, v in vm.items() if isinstance(v, dict)}
                  for vm in vote_maps]
-    total = len(norm_maps)
+    # Failed passes count as unverified votes, so one surviving verifier can't decide alone.
+    total = max(total or 0, len(norm_maps))
     ids = [c["id"] for c in cands] if cands else sorted({k for m in norm_maps for k in m})
     out = {}
     for cid in ids:
@@ -420,7 +421,7 @@ def verify(cands, ctx, cfg, repo_dir, log):
     metas = [m for _, m, _ in results]
     if not vote_maps:
         return {}, metas
-    verdicts = aggregate_votes(cands, vote_maps)
+    verdicts = aggregate_votes(cands, vote_maps, total=n_votes)
     log("verify " + ", ".join(
         f"{k}={v.get('verdict')}({v.get('kind')}" +
         (f", same as {v['duplicate_of']}" if v.get("duplicate_of") else "") + ")"
