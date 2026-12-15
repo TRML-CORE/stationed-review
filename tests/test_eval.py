@@ -466,3 +466,19 @@ class EvalScoreTests(unittest.TestCase):
             self.assertEqual(req.full_url, score.OPENAI_RESPONSES_API)
             sent = json.loads(req.data.decode())
             self.assertEqual(sent["text"]["format"]["type"], "json_schema")
+
+
+class PreMergeBase(unittest.TestCase):
+    def test_base_containing_head_uses_merge_parent(self):
+        import tempfile
+        from eval import replay
+        with tempfile.TemporaryDirectory() as d:
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True).stdout.strip()
+            g("init", "-q", "-b", "main"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
+            g("commit", "-q", "--allow-empty", "-m", "root"); root = g("rev-parse", "HEAD")
+            g("checkout", "-q", "-b", "pr"); g("commit", "-q", "--allow-empty", "-m", "pr"); head = g("rev-parse", "HEAD")
+            g("checkout", "-q", "main"); g("commit", "-q", "--allow-empty", "-m", "other"); other = g("rev-parse", "HEAD")
+            g("merge", "-q", "--no-ff", "-m", "merge", "pr"); g("commit", "-q", "--allow-empty", "-m", "after")
+            base = g("rev-parse", "HEAD")
+            self.assertEqual(replay._resolve_base_commit(d, base, head), root)
+            self.assertNotEqual(replay._resolve_base_commit(d, base, head), other)

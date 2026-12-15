@@ -43,7 +43,20 @@ def _resolve_base_commit(source_repo, base_sha, head_sha):
     mb = r.stdout.strip()
     if r.returncode == 0 and mb and mb != head_sha:
         return mb
+    if r.returncode == 0 and mb == head_sha:
+        return _pre_merge_base(source_repo, base_sha, head_sha)
     return base_sha
+
+
+def _pre_merge_base(source_repo, base_sha, head_sha):
+    """The recorded base already contains the PR: diff from the merge commit's first parent instead."""
+    path = _git(source_repo, "rev-list", "--first-parent", "--ancestry-path", f"{head_sha}..{base_sha}").split()
+    if path:
+        before = _git(source_repo, "rev-parse", f"{path[-1]}^1").strip()
+        mb = _git(source_repo, "merge-base", before, head_sha).strip()
+        if mb and mb != head_sha:
+            return mb
+    raise RuntimeError(f"base {base_sha[:8]} already contains head {head_sha[:8]} and no merge commit separates them")
 
 
 def _extract_tar(tar_bytes, dest):
