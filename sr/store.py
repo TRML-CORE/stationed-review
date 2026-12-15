@@ -5,6 +5,7 @@ no-op. A store failure is logged and never fails a review.
 """
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -57,8 +58,9 @@ class Store:
         prefer.append("return=representation" if returning else "return=minimal")
         return self.call("POST", table + q, rows, ",".join(prefer)) or []
 
-    def update(self, table, filters, values):
-        return self.call("PATCH", f"{table}?{query(filters)}", values, "return=minimal")
+    def update(self, table, filters, values, returning=False):
+        return self.call("PATCH", f"{table}?{query(filters)}", values,
+                         "return=representation" if returning else "return=minimal")
 
     def select(self, table, filters=None, columns="*", limit=None):
         q = query(dict(filters or {}, select=columns, **({"limit": limit} if limit else {})), raw=True)
@@ -77,7 +79,7 @@ def query(filters, raw=False):
     out = {}
     for k, v in filters.items():
         v = str(v).lower() if isinstance(v, bool) else str(v)
-        out[k] = v if raw and k in ("select", "limit", "order") or v.startswith(ops) else f"eq.{v}"
+        out[k] = v if raw and k in ("select", "limit", "order", "offset") or v.startswith(ops) else f"eq.{v}"
     return urllib.parse.urlencode(out, safe="(),.*:")
 
 
@@ -85,6 +87,9 @@ def from_env(log=print, environ=None):
     environ = os.environ if environ is None else environ
     url, key = environ.get("SR_STORE_URL"), environ.get("SR_STORE_KEY")
     return Store(url, key, log) if url and key else None
+
+
+RULE_TAG = re.compile(r"\[rule:(\d+)\]")
 
 
 def now_iso():
@@ -109,7 +114,8 @@ def finding_row(f, repo, pr, head_sha, review_id, **extra):
            "lens": f.get("lens"), "verdict": "confirmed" if v else "unclear",
            "verified_method": v.get("method") if v and v.get("method") in ("ran", "traced") else None,
            "posted": False, "inline": f.get("inline"), "devin_duplicate": False, "comment_id": f.get("comment_id"),
-           "state": None, "updated_at": now_iso()}
+           "state": None, "updated_at": now_iso(),
+           "rule_ids": sorted(set(RULE_TAG.findall(f"{f.get('title') or ''} {f.get('explanation') or ''}")))}
     row.update(extra)
     return row
 

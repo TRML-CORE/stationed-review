@@ -81,6 +81,16 @@ def start_broker(env, user="sr"):
 RECORD_MAX = 8 * 1024 * 1024
 
 
+def prefetch_rules(repo, environ=os.environ, log=print):
+    """Active learned rules for the repo, read as root so the job itself never needs the store key."""
+    from sr import learn as sr_learn, store as sr_store
+    try:
+        return sr_learn.load_active_rules(sr_store.from_env(log, environ), repo)
+    except Exception as e:  # noqa: BLE001 - a store outage must not block the review
+        log(f"learned rules: {type(e).__name__}")
+        return []
+
+
 def record_review(job, path, environ=os.environ, log=print):
     """Store the job's record as root, so the `sr` user running the agent never holds the store key."""
     from sr import store as sr_store
@@ -108,6 +118,7 @@ def record_review(job, path, environ=os.environ, log=print):
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
     path = "/tmp/job.json"
+    job = dict(job, learned_rules=prefetch_rules(job.get("repo")))
     with open(path, "w") as f:
         json.dump(job, f)
     os.chmod(path, 0o600)
@@ -134,6 +145,14 @@ def outcomes():
     """Hourly: sync PR outcomes and feedback into the store, then run the detectors."""
     from sr import outcomes as sync
     sync.cron()
+
+
+@app.function(secrets=[secret, store], schedule=modal.Period(days=7), timeout=1800)
+def learn():
+    """Weekly: distil stored feedback into learned review rules and update their lifecycle."""
+    pick_claude_token(os.environ)
+    from sr import learn as learner
+    learner.cron()
 
 
 @app.function(secrets=[secret], min_containers=0)
