@@ -271,7 +271,9 @@ def record_transition(st, rule_id, from_status, to_status, reason, actor="learn"
     values = {"status": to_status, "status_reason": reason[:300], "updated_at": ts}
     if to_status == "active":
         values["activated_at"] = ts
-    st.update("rules", {"id": rule_id}, values)
+    changed = st.update("rules", {"id": rule_id, "status": from_status}, values, returning=True)
+    if isinstance(changed, list) and not changed:
+        return False  # someone changed the rule's status since it was loaded (e.g. disabled it by hand)
     st.safe(
         "rule transition",
         st.insert,
@@ -279,6 +281,7 @@ def record_transition(st, rule_id, from_status, to_status, reason, actor="learn"
         {"rule_id": rule_id, "from_status": from_status, "to_status": to_status,
          "reason": reason[:300], "actor": actor, "created_at": ts},
     )
+    return True
 
 
 def _rule_cited_in_finding(rule_id, finding):
@@ -328,7 +331,8 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
                 passed, gate_reason = replay_gate(r, log=log, eval_dir=eval_dir, hook=gate)
                 if passed:
                     reason = f"{ev_for} supporting signals across {len(prs)} PRs; {gate_reason}"
-                    record_transition(st, rid, "candidate", "active", reason, now=now)
+                    if not record_transition(st, rid, "candidate", "active", reason, now=now):
+                        continue
                     r["status"], r["status_reason"] = "active", reason
                     out["activated"].append(rid)
                 else:
@@ -340,7 +344,8 @@ def evaluate_lifecycle(st, rules, signals, thresholds=None, now=None, log=print,
             neg = negative_signals_in_window(r, signals, now, cfg["disable_window_days"], neg_by_rule.get(rid))
             if neg >= cfg["disable_negatives"]:
                 reason = f"{neg} negative signals in last {cfg['disable_window_days']} days"
-                record_transition(st, rid, "active", "disabled", reason, now=now)
+                if not record_transition(st, rid, "active", "disabled", reason, now=now):
+                    continue
                 r["status"], r["status_reason"] = "disabled", reason
                 out["disabled"].append(rid)
     return out

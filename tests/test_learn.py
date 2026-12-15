@@ -298,6 +298,14 @@ def by_repo(rows):
     return respond
 
 
+class Transitions(unittest.TestCase):
+    def test_promotion_skips_rule_disabled_since_load(self):
+        st = FakeStore({("PATCH", "rules"): []})
+        self.assertFalse(learn.record_transition(st, 7, "candidate", "active", "ok", now=NOW))
+        self.assertIn("status=eq.candidate", st.table("PATCH", "rules")[0][1])
+        self.assertEqual(st.table("POST", "rule_transitions"), [])
+
+
 class ActiveRulesAndPrompts(unittest.TestCase):
     def test_older_repo_rules_not_displaced_by_global_rules(self):
         rows = [{"id": i, "repo": "*", "text": f"Global rule {i}"} for i in range(1, 30)] + \

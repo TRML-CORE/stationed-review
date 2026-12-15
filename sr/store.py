@@ -57,8 +57,9 @@ class Store:
         prefer.append("return=representation" if returning else "return=minimal")
         return self.call("POST", table + q, rows, ",".join(prefer)) or []
 
-    def update(self, table, filters, values):
-        return self.call("PATCH", f"{table}?{query(filters)}", values, "return=minimal")
+    def update(self, table, filters, values, returning=False):
+        return self.call("PATCH", f"{table}?{query(filters)}", values,
+                         "return=representation" if returning else "return=minimal")
 
     def select(self, table, filters=None, columns="*", limit=None):
         q = query(dict(filters or {}, select=columns, **({"limit": limit} if limit else {})), raw=True)
