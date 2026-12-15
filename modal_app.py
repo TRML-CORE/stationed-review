@@ -94,6 +94,30 @@ def learn():
     learner.cron()
 
 
+@app.function(secrets=[secret], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
+def replay(bundle: bytes, cfg_overrides: dict | None = None) -> dict:
+    """Run one isolated eval replay case from an uploaded bundle (no GitHub token needed)."""
+    bundle_path, cfg_path, out_path = "/tmp/replay_bundle.tar.gz", "/tmp/replay_cfg.json", "/tmp/replay_out.json"
+    with open(bundle_path, "wb") as f:
+        f.write(bundle)
+    with open(cfg_path, "w") as f:
+        json.dump(cfg_overrides or {}, f)
+    for p in (bundle_path, cfg_path):
+        os.chmod(p, 0o600)
+        subprocess.run(["chown", "sr", p], check=True)
+    env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
+    env.pop("SR_JOB_SECRET", None)
+    env.pop("SR_GITHUB_TOKEN", None)
+    pick_claude_token(env)
+    subprocess.run(
+        ["runuser", "-u", "sr", "--preserve-environment", "--",
+         "python3", "-m", "eval", "replay-bundle", bundle_path, "--cfg", cfg_path, "--out", out_path],
+        cwd="/opt/stationed-review", env=env, check=True,
+    )
+    with open(out_path) as f:
+        return json.load(f)
+
+
 @app.function(secrets=[secret], min_containers=0)
 @modal.fastapi_endpoint(method="POST", label="stationed-review-job")
 async def job(request: Request):
