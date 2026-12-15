@@ -123,7 +123,10 @@ def plan(ctx, chunks, cfg, repo_dir, log=print, timeout=180, budget=None):
                                 fallback_model=cfg["model"], log=log)
     except (models.ModelError, json.JSONDecodeError) as e:
         log(f"plan error {e}; using default perspectives")
-        return default_plan(chunks, cfg), {"step": "plan", "error": str(e)}
+        meta = dict(getattr(e, "meta", None) or {}, step="plan", error=str(e))
+        if budget is not None:
+            budget.add(meta)
+        return default_plan(chunks, cfg), meta
     meta = dict(meta, step="plan", error=None)
     if budget is not None:
         budget.add(meta)

@@ -395,7 +395,9 @@ def find(ctx, cfg, repo_dir, log):
                 budget.add(meta)
                 return step, schema.check_review(data), meta, None
             except (models.ModelError, claude.ClaudeError, json.JSONDecodeError) as e:
-                return step, None, {}, str(e)
+                meta = getattr(e, "meta", None) or {}
+                budget.add(meta)
+                return step, None, meta, str(e)
 
         bs_workers = max(1, min(cfg.get("max_parallel", 4), len(chunks)))
         with ThreadPoolExecutor(bs_workers) as pool:
