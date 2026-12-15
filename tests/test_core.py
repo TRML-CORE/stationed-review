@@ -503,35 +503,3 @@ class Deadline(unittest.TestCase):
         self.assertEqual(run.job_deadline(job, 0.0), 1800 - 600)
         self.assertEqual(run.job_deadline({"expires_at": "junk"}, 0.0), run.JOB_BUDGET_S)
 
-
-class ClaudeTokens(unittest.TestCase):
-    def test_falls_back_past_blocked_org(self):
-        from unittest import mock
-        from sr import claude
-        seen = []
-
-        def fake(cmd, env, **kw):
-            seen.append(env["CLAUDE_CODE_OAUTH_TOKEN"])
-            ok = env["CLAUDE_CODE_OAUTH_TOKEN"] == "good"
-            out = {"is_error": False, "structured_output": {"x": 1}} if ok else \
-                {"is_error": True, "result": "Your organization has disabled Claude subscription access for Claude Code"}
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
-
-        claude._blocked.clear()
-        with mock.patch.dict("os.environ", {"SR_CLAUDE_TOKENS": "bad\ngood", "CLAUDE_CODE_OAUTH_TOKEN": "bad"}), \
-                mock.patch.object(claude.subprocess, "run", side_effect=fake):
-            self.assertEqual(claude.run("p", ".", ["Read"], {})[0], {"x": 1})
-            self.assertEqual(claude.run("p", ".", ["Read"], {})[0], {"x": 1})
-        self.assertEqual(seen, ["bad", "good", "good"])
-        claude._blocked.clear()
-
-    def test_other_errors_do_not_fall_back(self):
-        from unittest import mock
-        from sr import claude
-        out = json.dumps({"is_error": True, "result": "rate limited"})
-        with mock.patch.dict("os.environ", {"SR_CLAUDE_TOKENS": "a\nb"}), \
-                mock.patch.object(claude.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], 0, out, "")) as run:
-            with self.assertRaises(claude.ClaudeError):
-                claude.run("p", ".", ["Read"], {})
-        self.assertEqual(run.call_count, 1)

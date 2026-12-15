@@ -11,8 +11,6 @@ PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN
             "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
 DENY = ["WebFetch", "WebSearch", "Task", "NotebookEdit", "TodoWrite"]
 FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-BLOCKED = ("subscription access", "oauth authentication is currently not allowed")
-_blocked = set()
 
 
 class ClaudeError(RuntimeError):
@@ -28,13 +26,6 @@ def child_env(environ=None):
     return env
 
 
-def tokens(environ=None):
-    """Subscription tokens to try in order (SR_CLAUDE_TOKENS), minus ones whose org blocks Claude Code; [None] = env as is."""
-    environ = os.environ if environ is None else environ
-    pool = [t for t in environ.get("SR_CLAUDE_TOKENS", "").split("\n") if t and t not in _blocked]
-    return pool or [None]
-
-
 def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, effort=None, binary="claude"):
     env = child_env()
     cmd = [binary, "-p", "--setting-sources", "user", "--output-format", "json", "--model", model, "--max-turns", str(max_turns),
@@ -44,21 +35,6 @@ def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, ef
         cmd[-1] += ",Write,Edit"
     if effort:
         cmd += ["--effort", effort]
-    last = None
-    for token in tokens():
-        if token:
-            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
-        try:
-            return _once(cmd, prompt, cwd, env, timeout, model)
-        except ClaudeError as e:
-            if not token or not any(b in str(e).lower() for b in BLOCKED):
-                raise
-            _blocked.add(token)
-            last = e
-    raise last
-
-
-def _once(cmd, prompt, cwd, env, timeout, model):
     started = time.time()
     try:
         r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)

@@ -25,14 +25,31 @@ app = modal.App("stationed-review", image=reviewer_image())
 secret = modal.Secret.from_name("stationed-review")
 
 
-def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p))) -> dict:
-    """Spread reviews over the subscriptions in CLAUDE_OAUTH_TOKEN_<n>, in random order; the reviewer falls back
-    down SR_CLAUDE_TOKENS when an org blocks Claude Code, and each agent only sees the token it runs with."""
+def org_blocks(token: str) -> bool:
+    """True when Anthropic refuses this subscription token because its org turned off Claude Code."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", data=json.dumps(
+        {"model": "claude-haiku-4-5", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}).encode(),
+        headers={"Authorization": "Bearer " + token, "anthropic-version": "2023-06-01",
+                 "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace").lower()
+        return e.code == 403 and ("oauth_not_allowed" in body or "subscription access" in body)
+    except OSError:
+        pass
+    return False
+
+
+def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p)), blocked=org_blocks) -> dict:
+    """Spread reviews over the subscriptions in CLAUDE_OAUTH_TOKEN_<n>, skipping ones whose org blocks Claude Code;
+    the reviewer only ever sees the one picked."""
     pool = sorted(k for k in env if k.startswith("CLAUDE_OAUTH_TOKEN_") and env[k])
-    if pool:
-        order = [env[k] for k in shuffle(pool)]
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = order[0]
-        env["SR_CLAUDE_TOKENS"] = "\n".join(order)
+    order = [env[k] for k in shuffle(pool)]
+    if order:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = next((t for t in order if not blocked(t)), order[0])
     for k in pool:
         env.pop(k)
     return env
