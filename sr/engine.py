@@ -501,6 +501,10 @@ def aggregate_votes(cands, vote_maps):
             top_t, top_n = Counter(dup_targets).most_common(1)[0]
             if top_n > total / 2:
                 dup_target = top_t
+            else:
+                devin_targets = [t for t in dup_targets if re.fullmatch(r"d\d+", t)]
+                if len(devin_targets) > total / 2:
+                    dup_target = Counter(devin_targets).most_common(1)[0][0]
 
         confirmed = [e for e in entries if e["verdict"] == "confirmed"]
         refuted = [e for e in entries if e["verdict"] == "refuted"]

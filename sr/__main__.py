@@ -65,8 +65,10 @@ def main(argv=None):
     if a.effort:
         cfg["effort"] = a.effort
         cfg["budget"]["max_turns"], cfg["budget"]["verify_max_turns"] = config.TURNS[a.effort]
+        cfg["verify"]["votes"] = config.VOTES[a.effort]
     if a.model:
         cfg["model"] = a.model
+        cfg["finder_models"] = [a.model]
     if a.verify_model:
         cfg["verify_model"] = a.verify_model
     if a.no_verify:
@@ -74,7 +76,7 @@ def main(argv=None):
     prior = {"findings": json.load(open(a.prior))} if a.prior else {}
     body = open(a.body_file).read() if a.body_file else ""
     base_name = a.base.removeprefix("refs/remotes/origin/")
-    ctx = build_context(a.repo_dir, base_name, a.head, {"title": a.title, "body": body}, prior)
+    ctx = build_context(a.repo_dir, base_name, a.head, {"title": a.title, "body": body}, prior, cfg)
     result = engine.review(ctx, cfg, a.repo_dir, log=lambda m: print(m, file=sys.stderr))
     text = json.dumps(result, indent=2, default=str)
     if a.out:

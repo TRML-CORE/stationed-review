@@ -124,6 +124,10 @@ def _apply_overrides(cfg, overrides):
             cfg["budget"]["max_turns"] = find_t
         if not (overrides.get("budget") or {}).get("verify_max_turns"):
             cfg["budget"]["verify_max_turns"] = verify_t
+        if not (overrides.get("verify") or {}).get("votes"):
+            cfg["verify"]["votes"] = config.VOTES[cfg["effort"]]
+    if overrides and overrides.get("model") and not overrides.get("finder_models"):
+        cfg["finder_models"] = [cfg["model"]]
     return cfg
 
 
@@ -131,10 +135,12 @@ def verifier_summary(findings):
     counts = {"ran": 0, "traced": 0, "unverified": 0}
     for f in findings:
         v = f.get("verified")
-        method = v.get("method") if isinstance(v, dict) else None
-        if method == "ran":
+        kind = (v.get("kind") or v.get("method")) if isinstance(v, dict) else None
+        if kind in ("ran", "test_failed", "counterexample_replayed"):
             counts["ran"] += 1
-        elif method == "traced":
+        elif kind == "proved":
+            counts["proved"] = counts.get("proved", 0) + 1
+        elif kind == "traced":
             counts["traced"] += 1
         else:
             counts["unverified"] += 1
@@ -148,7 +154,7 @@ def review_frozen_repo(repo_dir, case, head_commit, cfg_overrides=None, review_f
     cfg = _apply_overrides(cfg, cfg_overrides)
     ctx = sr_run.build_context(
         str(repo_dir), "base", head_commit,
-        {"title": case.get("title") or "", "body": case.get("body") or ""}, {},
+        {"title": case.get("title") or "", "body": case.get("body") or ""}, {}, cfg,
     )
     fn = review_fn or engine.review
     try:

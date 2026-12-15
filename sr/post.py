@@ -110,7 +110,14 @@ def summary_body(result, st, meta, sensitive=()):
         for f in open_f:
             where = f"`{clean(f['file'], 200)}:{f['start_line']}`"
             ftag = f.get("tag") or process.tag(f)
-            rep = " ✅ reproduced" if (f.get("verified") or {}).get("method") == "ran" else ""
+            v = f.get("verified") if isinstance(f.get("verified"), dict) else None
+            kind = (v.get("kind") or v.get("method")) if v else None
+            if kind in ("ran", "test_failed", "counterexample_replayed"):
+                rep = " ✅ reproduced"
+            elif kind == "proved":
+                rep = " ✅ proved"
+            else:
+                rep = ""
             lines.append(f"- {ICON[f['severity']]} **[{ftag}]** {clean(f['title'], 140)} ({where}){rep}")
     else:
         lines.append("None.")
