@@ -389,3 +389,33 @@ class ReplayModelFlag(unittest.TestCase):
 def cli_provider(spec):
     from sr import models
     return models.parse_spec(spec)[0]
+
+
+class SkippedDiffKeepsHumanReview(unittest.TestCase):
+    def test_sensitive_generated_change_gets_its_warning(self):
+        from unittest import mock
+        from sr import run
+        checks = []
+
+        class GH:
+            def check(self, *a, **k):
+                checks.append(k)
+
+            def pr(self, n):
+                return {"head": {"sha": "a" * 40}, "title": "t", "body": ""}
+
+            def issue_comments(self, n):
+                return []
+
+        diff = ("diff --git a/.github/workflows/gen.lock b/.github/workflows/gen.lock\n"
+                "--- a/.github/workflows/gen.lock\n+++ b/.github/workflows/gen.lock\n@@ -0,0 +1 @@\n+x\n")
+        job = {"repo": "o/r", "number": 3, "head_sha": "a" * 40, "base_ref": "main", "check_run_id": 1,
+               "token": "t" * 30}
+        with mock.patch.object(run, "fetch"), mock.patch.object(run.gitctx, "show", return_value=""), \
+                mock.patch.object(run, "build_context", return_value={
+                    "files": [".github/workflows/gen.lock"], "hunk_diff": "+x\n", "diff": diff,
+                    "since_sha": None, "rules": {}, "prior_open": []}):
+            self.assertEqual(run.run_job(job, log=lambda m: None, gh=GH(), st=None), "ignored")
+        done = checks[-1]
+        self.assertEqual(done["conclusion"], "neutral")
+        self.assertIn("Needs human review: .github/workflows/gen.lock", done["output"]["summary"])

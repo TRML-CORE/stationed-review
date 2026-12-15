@@ -139,9 +139,12 @@ def _run_job(job, log, gh, rec, st=None):
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
             if not chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"]):
-                gh.check(check_id, status="completed", conclusion="success",
+                summary = "Only ignored, generated, lock or vendored files changed."
+                human = post.needs_human_review(
+                    process.sensitive_files(ctx["files"], cfg.get("sensitive_paths") or []))
+                gh.check(check_id, status="completed", conclusion="neutral" if human else "success",
                          output={"title": "Nothing to review",
-                                 "summary": "Only ignored, generated, lock or vendored files changed."})
+                                 "summary": f"{summary}\n\n**{human}**" if human else summary})
                 return "ignored"
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",
