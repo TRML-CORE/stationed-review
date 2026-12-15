@@ -63,3 +63,9 @@ def show(repo, ref, path):
 
 def is_ancestor(repo, a, b):
     return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", a, b]).returncode == 0
+
+
+def has_commit(repo, rev):
+    return bool(rev) and subprocess.run(
+        ["git", "-C", repo, "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True
+    ).returncode == 0
