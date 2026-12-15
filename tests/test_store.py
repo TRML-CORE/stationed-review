@@ -302,3 +302,14 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SupersededJob(unittest.TestCase):
+    def test_superseded_review_saves_no_findings(self):
+        st = mock.Mock()
+        st.safe.side_effect = lambda what, fn, *a, **kw: fn(*a)
+        st.insert.return_value = [{"id": 1}]
+        store.record_job(st, JOB, "superseded", {"started": 1.0, "run_id": "r", "result": result()})
+        tables = [c.args[0] for c in st.insert.call_args_list]
+        self.assertNotIn("findings", tables)
+        st.update.assert_not_called()
