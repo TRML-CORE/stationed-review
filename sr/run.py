@@ -8,7 +8,7 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
+from . import VERSION, chunk, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
 from .github import GitHub
 from .redact import clean, redact
 
@@ -131,9 +131,10 @@ def _run_job(job, log, gh, rec, st=None):
                 return "off"
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
-            if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
+            if not chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"]):
                 gh.check(check_id, status="completed", conclusion="success",
-                         output={"title": "Nothing to review", "summary": "Only ignored paths changed."})
+                         output={"title": "Nothing to review",
+                                 "summary": "Only ignored, generated, lock or vendored files changed."})
                 return "ignored"
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",
