@@ -5,6 +5,16 @@ import re
 
 SEV_RANK = {"critical": 0, "severe": 1, "warning": 2, "non_severe": 3, "investigate": 4, "informational": 5}
 BLOCKING = {"severe", "critical"}
+NIT_SEVERITIES = {"non_severe", "informational"}
+
+
+def tag(f):
+    """Classify a finding as Important, Nit, or Pre-existing."""
+    if not f.get("introduced_by_pr", True):
+        return "Pre-existing"
+    if f.get("severity") in NIT_SEVERITIES:
+        return "Nit"
+    return "Important"
 
 
 def norm(text, digits=False):
@@ -17,8 +27,18 @@ def fingerprint(f):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
+def match_path(path, pattern):
+    if fnmatch.fnmatch(path, pattern):
+        return True
+    return pattern.startswith("**/") and fnmatch.fnmatch(path, pattern[3:])
+
+
 def ignored(path, patterns):
-    return any(fnmatch.fnmatch(path, p) for p in patterns)
+    return any(match_path(path, p) for p in patterns)
+
+
+def sensitive_files(files, patterns):
+    return [p for p in files if any(match_path(p, pat) for pat in patterns)]
 
 
 def place(f, file_hunks, slack=8):
@@ -60,8 +80,12 @@ def select(findings, hunks_by_file, cfg):
         if placed is None and f["category"] != "security" and f["severity"] not in BLOCKING:
             dropped.append((f, "outside the diff"))
             continue
-        f = dict(f, inline=placed is not None, orig_lines=f.get("orig_lines") or (f["start_line"], f["end_line"]))
-        if placed:
+        f_tag = tag(f)
+        summary_only = placed is None or (f_tag == "Pre-existing" and
+                                          (f["severity"] in BLOCKING or f["category"] == "security"))
+        f = dict(f, tag=f_tag, inline=not summary_only,
+                 orig_lines=f.get("orig_lines") or (f["start_line"], f["end_line"]))
+        if placed and not summary_only:
             f["start_line"], f["end_line"] = placed
         f["fp"] = fingerprint(f)
         if f["fp"] in seen or any(overlaps(f, k) and f["category"] == k["category"] and
@@ -71,9 +95,18 @@ def select(findings, hunks_by_file, cfg):
         seen.add(f["fp"])
         kept.append(f)
     kept.sort(key=lambda f: (not f.get("introduced_by_pr", True), SEV_RANK[f["severity"]], -f["confidence"]))
-    for f in kept[cfg["max_findings"]:]:
+    max_nits = cfg.get("max_nits", 3)
+    capped, nits = [], 0
+    for f in kept:
+        if f["tag"] == "Nit":
+            if nits >= max_nits:
+                dropped.append((f, "over max_nits"))
+                continue
+            nits += 1
+        capped.append(f)
+    for f in capped[cfg["max_findings"]:]:
         dropped.append((f, "over max_findings"))
-    return kept[:cfg["max_findings"]], dropped
+    return capped[:cfg["max_findings"]], dropped
 
 
 def reconcile(prior_open, model_prior, new, anchor_present):
@@ -101,7 +134,7 @@ def reconcile(prior_open, model_prior, new, anchor_present):
 
 
 def conclusion(policy, open_findings, open_threads=0):
-    if policy == "no_open_severe" and any(f["severity"] in BLOCKING for f in open_findings
-                                          if f.get("introduced_by_pr", True)):
+    if policy == "no_open_severe" and any(f["severity"] in BLOCKING and f.get("tag", tag(f)) == "Important"
+                                          for f in open_findings):
         return "failure"
     return "success" if not open_findings else "neutral"

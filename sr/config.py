@@ -3,12 +3,22 @@ import copy
 
 DEFAULTS = {
     "skip_devin_duplicates": True,  # wait for Devin Review and post only what it didn't
-    "mode": "shadow",            # on: inline threads; shadow: summary + check annotations only; off
+    "mode": "on",                # on: inline threads; shadow: summary + check annotations only; off
     "check_policy": "completed",  # completed | no_open_severe
     "effort": "standard",        # quick | standard | deep
     "min_confidence": 0.6,
     "max_findings": 15,
+    "max_nits": 3,
+    "max_inline": 10,
     "paths_ignore": ["**/*.lock", "docs/changes/**", "**/package-lock.json"],
+    "sensitive_paths": [".github/**", "**/migrations/**", "infra/**", "**/auth/**", "**/session/**",
+                        "**/*auth*", "**/*session*"],
+    "context_files": [],
+    "context_max_files": 5,
+    "context_max_chars": 20000,
+    "incidents_days": 90,
+    "incidents_max": 10,
+    "linear_enabled": True,
     "model": "opus",
     "verify_model": "",
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
@@ -39,7 +49,7 @@ def load(text):
     if isinstance(cfg["mode"], bool):
         cfg["mode"] = "on" if cfg["mode"] else "off"
     if cfg["mode"] not in ("on", "shadow", "off"):
-        cfg["mode"] = "shadow"
+        cfg["mode"] = DEFAULTS["mode"]
     if cfg["effort"] not in LENSES:
         cfg["effort"] = "standard"
     find_t, verify_t = TURNS[cfg["effort"]]

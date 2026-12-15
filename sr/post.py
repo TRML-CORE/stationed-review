@@ -14,9 +14,9 @@ LEVEL = {"severe": "failure", "critical": "failure", "non_severe": "warning", "w
 
 def header(f):
     sev = f["severity"].replace("_", "-")
-    extra = f", {f['cwe']}" if f.get("cwe") else ""
-    pre = " · Pre-existing" if not f.get("introduced_by_pr", True) else ""
-    return f"{ICON[f['severity']]} **{LABEL[f['category']]} ({sev}{extra}){pre}: {clean(f['title'], 140)}**"
+    extra = f", {clean(f['cwe'], 30)}" if f.get("cwe") else ""
+    tag = f.get("tag") or process.tag(f)
+    return f"{ICON[f['severity']]} **[{tag}] {LABEL[f['category']]} ({sev}{extra}): {clean(f['title'], 140)}**"
 
 
 def verified_line(f):
@@ -37,6 +37,7 @@ def finding_body(f, run_id):
     if f.get("suggested_fix"):
         parts.append(f"**Fix:** {clean(f['suggested_fix'], 1200)}")
     marker = {"v": 1, "fp": f["fp"], "cat": f["category"], "sev": f["severity"],
+              "tag": f.get("tag") or process.tag(f),
               "conf": round(f["confidence"], 2), "run": run_id}
     parts.append(f"<!-- stationed-review {json.dumps(marker)} -->")
     return "\n\n".join(parts)
@@ -50,9 +51,30 @@ def counts(findings):
     return out
 
 
-def summary_body(result, st, meta):
+def needs_human_review(paths):
+    if not paths:
+        return ""
+    shown = ", ".join(clean(p, 200) for p in paths[:20])
+    more = f" (+{len(paths) - 20} more)" if len(paths) > 20 else ""
+    return f"Needs human review: {shown}{more}"
+
+
+def _details_block(lines, findings, run_id, heading):
+    lines.append(heading)
+    for f in findings:
+        if sum(map(len, lines)) > 40000:
+            lines.append("_More findings are in the check annotations._")
+            break
+        lines.append(f"<details><summary>{header(f)} — <code>{clean(f['file'], 200)}:{f['start_line']}</code>"
+                     f"</summary>\n\n{finding_body(f, run_id)}\n\n</details>")
+
+
+def summary_body(result, st, meta, sensitive=()):
     open_f = st["findings"]
     lines = [state.STICKY, "## Stationed Review", clean(result["overview"], 1200) or "_No overview._"]
+    human = needs_human_review(sensitive)
+    if human:
+        lines.append(f"**{human}**")
     if result["sections"]:
         lines.append("<details><summary>Changes by area</summary>\n")
         for s in result["sections"]:
@@ -62,28 +84,28 @@ def summary_body(result, st, meta):
     lines.append(f"### Open findings ({len(open_f)})")
     if open_f:
         for f in open_f:
-            where = f"`{f['file']}:{f['start_line']}`"
-            tag = " ✅ reproduced" if (f.get("verified") or {}).get("method") == "ran" else ""
-            lines.append(f"- {ICON[f['severity']]} {clean(f['title'], 140)} ({where}){tag}")
+            where = f"`{clean(f['file'], 200)}:{f['start_line']}`"
+            ftag = f.get("tag") or process.tag(f)
+            rep = " ✅ reproduced" if (f.get("verified") or {}).get("method") == "ran" else ""
+            lines.append(f"- {ICON[f['severity']]} **[{ftag}]** {clean(f['title'], 140)} ({where}){rep}")
     else:
         lines.append("None.")
     if result["fixed"]:
         lines.append("### Fixed this round")
-        lines += [f"- ✅ {clean(f['title'], 140)} (`{f['file']}`)" for f in result["fixed"]]
+        lines += [f"- ✅ {clean(f['title'], 140)} (`{clean(f['file'], 200)}`)" for f in result["fixed"]]
     if st["mode"] == "shadow" and result["new"]:
-        lines.append("### New this round (details)")
-        for f in result["new"]:
-            if sum(map(len, lines)) > 40000:
-                lines.append("_More findings are in the check annotations._")
-                break
-            lines.append(f"<details><summary>{header(f)} — <code>{clean(f['file'], 200)}:{f['start_line']}</code>"
-                         f"</summary>\n\n{finding_body(f, meta['run_id'])}\n\n</details>")
+        _details_block(lines, result["new"], meta["run_id"], "### New this round (details)")
+    elif st["mode"] == "on":
+        summary_only = [f for f in result["new"] if not f.get("inline")]
+        if summary_only:
+            _details_block(lines, summary_only, meta["run_id"], "### Summary-only findings")
     cost = meta.get("cost_usd")
-    lines.append(f"<sub>{meta['engine']} · {meta['model']} · effort {meta['effort']} · "
+    lines.append(f"<sub>{clean(meta['engine'], 100)} · {clean(meta['model'], 100)} · "
+                 f"effort {clean(meta['effort'], 40)} · "
                  f"{meta['duration_s']}s{f' · ${cost:.2f}' if cost else ''} · "
                  f"{len(result['refuted'])} candidate(s) refuted by the verifier · "
                  f"{len(result.get('devin_dupes') or [])} skipped as already posted by Devin Review · "
-                 f"commit `{meta['head_sha'][:7]}`</sub>")
+                 f"commit `{clean(meta['head_sha'][:7], 20)}`</sub>")
     body = "\n\n".join(lines)
     if len(body) > 55000:
         body = body[:55000] + "\n\n_Summary truncated; see the check annotations._"
@@ -106,53 +128,65 @@ def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cf
     st = {"v": 1, "mode": mode, "last_sha": head_sha, "findings": [], "runs": prev_state.get("runs", [])}
     keep = {p["fp"]: p for p in result["still_open"]}
 
+    sensitive = meta.get("sensitive_paths")
+    if sensitive is None:
+        sensitive = process.sensitive_files(meta.get("files") or [], cfg.get("sensitive_paths") or [])
+
     if mode == "on":
         for p in result["fixed"]:
             if p.get("comment_id"):
                 try:
-                    gh.reply(pr_number, p["comment_id"], f"✅ Fixed in `{head_sha[:7]}`.")
+                    gh.reply(pr_number, p["comment_id"], clean(f"✅ Fixed in `{head_sha[:7]}`.", 200))
                     t = gh.thread_for_comment(pr_number, p["comment_id"])
                     if t and not t["isResolved"]:
                         gh.resolve_thread(t["id"])
                 except Exception as e:  # noqa: BLE001 - a failed resolve must not lose the review
                     meta.setdefault("warnings", []).append(f"resolve {p['fp']}: {e}")
+        max_inline = max(0, int(cfg.get("max_inline", 10)))
         inline = [f for f in result["new"] if f.get("inline")]
-        if inline or result["new"]:
+        for f in inline[max_inline:]:
+            f["inline"] = False
+        inline = inline[:max_inline]
+        if inline:
             comments = [{"path": f["file"], "line": f["end_line"], "side": "RIGHT",
                          **({"start_line": f["start_line"], "start_side": "RIGHT"}
                             if f["end_line"] > f["start_line"] else {}),
                          "body": finding_body(f, run_id)} for f in inline]
-            n = len(result["new"])
-            body = f"Stationed Review found {n} new potential issue{'s' if n != 1 else ''}."
-            outside = [f for f in result["new"] if not f.get("inline")]
-            if outside:
-                body += "\n\n" + "\n\n".join(finding_body(f, run_id) for f in outside)
+            n = len(inline)
+            body = clean(f"Stationed Review found {n} new potential issue{'s' if n != 1 else ''}.", 1000)
             rv = gh.review(pr_number, head_sha, body, comments)
             by_fp = {}
             for c in gh.review_comments(pr_number, rv["id"]):
                 for f in inline:
                     if f'"fp": "{f["fp"]}"' in (c.get("body") or ""):
                         by_fp[f["fp"]] = c["id"]
-            for f in result["new"]:
+            for f in inline:
                 f["comment_id"] = by_fp.get(f["fp"])
 
     for f in list(keep.values()) + result["new"]:
-        st["findings"].append({k: f.get(k) for k in ("fp", "category", "severity", "file", "start_line",
-                                                     "end_line", "title", "anchor", "comment_id",
-                                                     "introduced_by_pr", "verified", "inline")})
+        row = {k: f.get(k) for k in ("fp", "category", "severity", "file", "start_line",
+                                     "end_line", "title", "anchor", "comment_id",
+                                     "introduced_by_pr", "verified", "inline")}
+        row["tag"] = f.get("tag") or process.tag(f)
+        st["findings"].append(row)
     st["runs"].append({"run": run_id, "sha": head_sha, "new": len(result["new"]), "fixed": len(result["fixed"]),
                        "open": len(st["findings"]), "refuted": len(result["refuted"]),
                        "cost_usd": meta.get("cost_usd"), "duration_s": meta["duration_s"]})
-    body = summary_body(result, st, meta)
+    body = summary_body(result, st, meta, sensitive=sensitive)
     gh.upsert_comment(pr_number, state.STICKY, body, sticky_id)
 
     c = counts(st["findings"])
     concl = process.conclusion(cfg["check_policy"], st["findings"])
     n = len(result["new"])
-    title = (f"{n} new potential issue{'s' if n != 1 else ''}" if n else "No new issues") + \
-        f" · {len(st['findings'])} open · {len(result['fixed'])} fixed"
-    summary = (f"{title}\n\n<!-- stationed-review-severity {json.dumps(c)} -->\n\n"
-               f"Engine {meta['engine']} v{VERSION}, mode `{mode}`, policy `{cfg['check_policy']}`.")
+    title = clean((f"{n} new potential issue{'s' if n != 1 else ''}" if n else "No new issues") +
+                  f" · {len(st['findings'])} open · {len(result['fixed'])} fixed", 255)
+    parts = [title]
+    human = needs_human_review(sensitive)
+    if human:
+        parts.append(human)
+    parts.append(f"<!-- stationed-review-severity {json.dumps(c)} -->")
+    parts.append(clean(f"Engine {meta['engine']} v{VERSION}, mode `{mode}`, policy `{cfg['check_policy']}`.", 500))
+    summary = "\n\n".join(parts)
     gh.check(check_id, status="completed", conclusion=concl,
              output={"title": title, "summary": summary, "annotations": annotations(result["new"])})
     return st

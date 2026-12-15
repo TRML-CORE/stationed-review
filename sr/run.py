@@ -8,9 +8,9 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, devin, engine, gitctx, post, process, state
+from . import VERSION, claude, config, context, devin, engine, gitctx, post, process, state
 from .github import GitHub
-from .redact import redact
+from .redact import clean, redact
 
 # The bridge's installation token lasts 1 hour; finish early enough to post with it (see job_deadline).
 JOB_BUDGET_S = 3000
@@ -65,18 +65,21 @@ def load_state(gh, number):
     return state.empty(), None
 
 
-def build_context(repo_dir, base_ref, head_sha, pr, prior):
+def build_context(repo_dir, base_ref, head_sha, pr, prior, cfg=None):
     base_tip = f"refs/remotes/origin/{base_ref}"
     base_sha = gitctx.merge_base(repo_dir, base_tip, head_sha)
     since = prior.get("last_sha")
     if since and (since == head_sha or not gitctx.is_ancestor(repo_dir, since, head_sha)):
         since = None if since != head_sha else since
+    files = gitctx.changed_files(repo_dir, base_sha, head_sha)
     return {"base_sha": base_sha, "head_sha": head_sha, "base_tip": base_tip,
             "diff": gitctx.diff(repo_dir, base_sha, head_sha, unified=5),
             # GitHub only accepts comments inside its own 3-line-context hunks.
             "hunk_diff": gitctx.diff(repo_dir, base_sha, head_sha),
-            "files": gitctx.changed_files(repo_dir, base_sha, head_sha),
-            "rules": gitctx.rules(repo_dir, base_tip), "title": pr.get("title") or "",
+            "files": files,
+            "rules": gitctx.rules(repo_dir, base_tip),
+            "context": context.gather(repo_dir, base_tip, files, pr, cfg or config.DEFAULTS),
+            "title": pr.get("title") or "",
             "body": pr.get("body") or "", "prior_open": prior.get("findings", []), "since_sha": since}
 
 
@@ -110,7 +113,7 @@ def run_job(job, log=print, gh=None):
                 gh.check(check_id, status="completed", conclusion="skipped",
                          output={"title": "Off for this repo", "summary": "`.stationed/review.yml` sets `mode: off`."})
                 return "off"
-            ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior)
+            ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
                 gh.check(check_id, status="completed", conclusion="success",
                          output={"title": "Nothing to review", "summary": "Only ignored paths changed."})
@@ -118,7 +121,8 @@ def run_job(job, log=print, gh=None):
             if ctx["since_sha"] == job["head_sha"]:
                 gh.check(check_id, status="completed",
                          conclusion=process.conclusion(cfg["check_policy"], prior.get("findings", [])),
-                         output={"title": "Already reviewed", "summary": f"`{job['head_sha'][:7]}` was reviewed."})
+                         output={"title": "Already reviewed",
+                                 "summary": clean(f"`{job['head_sha'][:7]}` was reviewed.", 500)})
                 return "duplicate"
             ctx["deadline"] = job_deadline(job, started)
             if cfg["skip_devin_duplicates"]:
@@ -128,7 +132,7 @@ def run_job(job, log=print, gh=None):
                 ctx["external"] = devin.findings(gh, job["number"])
             result = engine.review(ctx, cfg, workdir, log)
             meta = {"run_id": run_id, "engine": "stationed-review", "model": cfg["model"], "effort": cfg["effort"],
-                    "head_sha": job["head_sha"], "duration_s": int(time.time() - started),
+                    "head_sha": job["head_sha"], "files": ctx["files"], "duration_s": int(time.time() - started),
                     "cost_usd": sum(m.get("cost_usd") or 0 for m in result["metas"]) or None}
             if gh.pr(job["number"]).get("head", {}).get("sha") != job["head_sha"]:
                 gh.check(check_id, status="completed", conclusion="skipped",
@@ -141,7 +145,7 @@ def run_job(job, log=print, gh=None):
         log("failed: " + redact("".join(traceback.format_exception_only(type(e), e))).strip())
         try:
             gh.check(check_id, status="completed", conclusion="neutral",
-                     output={"title": "Review failed", "summary": redact(str(e))[:500] +
+                     output={"title": clean("Review failed", 255), "summary": clean(str(e), 500) +
                              "\n\nRe-run with `/bridge review` once fixed. This check never blocks merging."})
         except Exception:  # noqa: BLE001
             pass
