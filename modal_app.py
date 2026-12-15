@@ -121,6 +121,7 @@ def replay(bundle: bytes, cfg_overrides: dict | None = None) -> dict:
     env.pop("SR_JOB_SECRET", None)
     env.pop("SR_GITHUB_TOKEN", None)
     pick_claude_token(env)
+    share_modal_socket()
     subprocess.run(
         ["runuser", "-u", "sr", "--preserve-environment", "--",
          "python3", "-m", "eval", "replay-bundle", bundle_path, "--cfg", cfg_path, "--out", out_path],
