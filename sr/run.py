@@ -1,4 +1,5 @@
 """One review job: fetch, build context, review, publish. Used by the Modal app and the CLI."""
+import json
 import os
 import re
 import subprocess
@@ -102,7 +103,13 @@ def run_job(job, log=print, gh=None, st=None):
         return status
     finally:
         try:
-            store.record_job(st or store.from_env(log), job, status, rec)
+            record_file = os.environ.get("SR_RECORD_FILE")
+            if st is None and record_file:
+                # On Modal the store key stays with root, which records this file after the job exits.
+                with open(record_file, "w") as fh:
+                    json.dump({"status": status, "rec": rec}, fh, default=str)
+            else:
+                store.record_job(st or store.from_env(log), job, status, rec)
         except Exception as e:  # noqa: BLE001 - recording must never fail the review
             log("store: " + redact(str(e))[:300])
 
