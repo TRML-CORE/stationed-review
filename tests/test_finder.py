@@ -256,6 +256,27 @@ class FinderTopology(unittest.TestCase):
         self.assertEqual(calls, 2)
         mverify.assert_called_once()
 
+    def test_first_pass_runs_after_an_expensive_planner(self):
+        diff = make_file_diff("src/a.py", 40)
+        cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: false\nbudget: {max_cost_usd: 1.0}\n")
+        calls = 0
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            nonlocal calls
+            calls += 1
+            return {"overview": "o", "sections": [], "findings": [make_finding()], "prior": []}, {
+                "cost_usd": 0.1, "turns": 5, "model": model, "provider": "claude"
+            }
+
+        ctx = make_ctx(diff)
+        with mock.patch.object(models, "run", side_effect=fake_run), \
+                mock.patch.object(engine.plan, "plan", side_effect=lambda ctx, chunks, cfg, *a, budget, **k: (
+                    budget.add({"cost_usd": 0.75}) or {c["id"]: {"perspectives": ["correctness", "security"],
+                                                                 "files_to_read": []} for c in chunks}, None)):
+            review, _ = engine.find(ctx, cfg, ".", log=lambda *_: None)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(review["findings"]), 1)
+
     def test_budget_stops_launching_new_passes_and_verify(self):
         diff = make_file_diff("src/a.py", 40)
         cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: true\nbudget: {max_cost_usd: 1.0}\n")

@@ -314,10 +314,14 @@ def find(ctx, cfg, repo_dir, log):
             for model_spec in finder_models:
                 tasks.append((c, lens, model_spec, pinfo["files_to_read"]))
 
+    first = threading.Lock()
+
     def run_specialist(task):
         c, lens, model_spec, files_to_read = task
         step = f"find:{c['id']}:{lens}" if len(finder_models) == 1 else f"find:{c['id']}:{lens}:{model_spec}"
-        if budget.exceeded(FIND_SHARE):
+        # The first pass may use the verify share: an expensive planner must not leave the review empty.
+        share = 1.0 if first.acquire(blocking=False) else FIND_SHARE
+        if budget.exceeded(share):
             return c["id"], lens, step, None, {"skipped": "budget"}, "skipped: budget exceeded"
         if remaining(ctx, 120, reserve=900) < 120:
             return c["id"], lens, step, None, {"skipped": "deadline"}, "skipped: job deadline"
