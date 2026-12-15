@@ -190,6 +190,12 @@ def remaining(ctx, cap, reserve=0, floor=0):
     return min(cap, max(floor, int(ctx["deadline"] - time.time() - reserve)))
 
 
+def verifier_model(cfg):
+    """The verifier must write `.sr/run.sh` and run `sr-run`; Codex runs read-only, so it verifies on Claude."""
+    spec = cfg["verify_model"] or cfg["model"]
+    return spec if models.parse_spec(spec)[0] == "claude" else cfg["model"]
+
+
 def setup_commands(cfg):
     setup = cfg["verify"].get("setup") or []
     return [setup] if isinstance(setup, str) else [str(c) for c in setup if c]
@@ -309,6 +315,8 @@ def find(ctx, cfg, repo_dir, log):
         step = f"find:{c['id']}:{lens}" if len(finder_models) == 1 else f"find:{c['id']}:{lens}:{model_spec}"
         if budget.exceeded():
             return c["id"], lens, step, None, {"skipped": "budget"}, "skipped: budget exceeded"
+        if remaining(ctx, 120, reserve=900) < 120:
+            return c["id"], lens, step, None, {"skipped": "deadline"}, "skipped: job deadline"
         try:
             data, meta = models.run(
                 find_prompt(lens, ctx, chunk_obj=c, files_to_read=files_to_read),
@@ -320,7 +328,9 @@ def find(ctx, cfg, repo_dir, log):
             budget.add(meta)
             return c["id"], lens, step, schema.check_review(data), meta, None
         except (models.ModelError, claude.ClaudeError, json.JSONDecodeError) as e:
-            return c["id"], lens, step, None, {}, str(e)
+            meta = getattr(e, "meta", None) or {}
+            budget.add(meta)
+            return c["id"], lens, step, None, meta, str(e)
 
     workers = max(1, min(cfg.get("max_parallel", 4), len(tasks)))
     with ThreadPoolExecutor(workers) as pool:
@@ -556,7 +566,7 @@ def verify(cands, ctx, cfg, repo_dir, log):
                 log(f"{step} setup " + setup_output.strip().splitlines()[-1][:200])
             data, meta = models.run(verify_prompt(cands, ctx, cfg, setup_output, proof_cands=p_cands),
                                     str(tree), tools, schema.VERIFY_SCHEMA,
-                                    model=cfg["verify_model"] or cfg["model"],
+                                    model=verifier_model(cfg),
                                     max_turns=cfg["budget"]["verify_max_turns"],
                                     timeout=remaining(ctx, cfg["budget"]["timeout_s"], reserve=120, floor=60),
                                     effort=config.THINKING[cfg["effort"]], fallback_model=cfg["model"], log=log,

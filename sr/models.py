@@ -71,7 +71,7 @@ def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, ef
     try:
         data, meta = PROVIDERS[provider]["run"](prompt, cwd, tools, schema, **kwargs)
     except (claude.ClaudeError, codex.CodexError) as e:
-        raise ModelError(str(e)) from e
+        raise ModelError(str(e), getattr(e, "meta", None)) from e
     meta = dict(meta)
     meta.setdefault("provider", provider)
     meta.setdefault("model", resolved)
