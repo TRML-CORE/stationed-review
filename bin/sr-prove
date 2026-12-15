@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The verifier's proof-lane runner: executes $SR_SCRATCH/.sr/prove.sh in the same isolated sandbox.
+#   SR_SANDBOX=modal  -> Modal Sandbox built from proof_sandbox_image() with Lean + Code Proof Breeze
+#   SR_SANDBOX=local  -> unprivileged $SR_SANDBOX_USER when Lean + Code Proof are installed locally
+set -uo pipefail
+: "${SR_SCRATCH:?SR_SCRATCH is not set}"
+[ -f "$SR_SCRATCH/.sr/prove.sh" ] || { echo "write your proof commands to .sr/prove.sh first"; exit 2; }
+case "${SR_SANDBOX:-local}" in
+  modal)
+    root="${SR_HOME:-/opt/stationed-review}"
+    mode=()
+    [ -n "${SR_SANDBOX_SOCK:-}" ] && mode=(--client)  # root's broker starts the sandbox on Modal
+    cd "$root" && PYTHONPATH="$root" SR_SCRIPT=".sr/prove.sh" SR_PROOF="1" exec python3 -m sr.sandbox "${mode[@]}" "$SR_SCRATCH" ;;
+  local)
+    skill="${CODE_PROOF_SKILL:-/opt/code-proof-skill}"
+    [ -d "$skill" ] || skill="$HOME/.claude/skills/code-proof"
+    elan_bin="${ELAN_HOME:-$HOME/.elan}/bin"
+    if [ ! -d "$skill/breeze" ] || { ! command -v lake >/dev/null 2>&1 && [ ! -x "$elan_bin/lake" ]; }; then
+      echo "proof lane unavailable: missing Lean or code-proof skill; fall back to native sr-run"
+      exit 0
+    fi
+    user="${SR_SANDBOX_USER:-srverify}"
+    exec timeout 600 sudo -n -u "$user" env -i PATH="$elan_bin:/usr/local/bin:/usr/bin:/bin" \
+      HOME=/tmp ELAN_HOME="${ELAN_HOME:-$HOME/.elan}" LANG=C.UTF-8 CODE_PROOF_SKILL="$skill" \
+      bash -c 'cd "$1" && bash .sr/prove.sh 2>&1 | tail -c 8000; echo "[exit ${PIPESTATUS[0]}]"' _ "$SR_SCRATCH" ;;
+  *) echo "unknown SR_SANDBOX=${SR_SANDBOX}"; exit 2 ;;
+esac

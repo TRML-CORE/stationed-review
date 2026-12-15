@@ -429,7 +429,7 @@ class SandboxBroker(unittest.TestCase):
         from sr import sandbox
         calls = []
 
-        def runner(tree, setup, slot, uid=None):
+        def runner(tree, setup, slot, uid=None, **kw):
             calls.append((tree, setup, uid))
             return "ran\n[exit 0]\n"
         with tempfile.TemporaryDirectory() as d:

@@ -68,14 +68,15 @@ RESTORE = "rm -rf /w && cp -a /base /w && " + APPLY
 SNAPSHOT = "rm -rf /base && cp -a /w /base"
 
 
-def execute(tree, setup, slot, uid=None):
+def execute(tree, setup, slot, uid=None, proof=False, script=".sr/run.sh"):
     """Run .sr/run.sh for `tree` in the sandbox held in `slot` ({"sb", "base"}), creating it on first use."""
     import modal
     tree = Path(tree)
     if slot.get("sb") is None:
         app = modal.App.lookup("stationed-review", create_if_missing=False)
-        from .modal_images import sandbox_image
-        slot["sb"] = modal.Sandbox.create("sleep", "3600", app=app, image=sandbox_image(), timeout=3600,
+        from .modal_images import proof_sandbox_image, sandbox_image
+        image = proof_sandbox_image() if proof else sandbox_image()
+        slot["sb"] = modal.Sandbox.create("sleep", "3600", app=app, image=image, timeout=3600,
                                           cpu=2.0, memory=4096, workdir="/w")
     sb, base = slot["sb"], slot.get("base")
     if base is None:
@@ -87,7 +88,9 @@ def execute(tree, setup, slot, uid=None):
     up.wait()
     if base is None:  # snapshot now too, so a setup run that is cut short still leaves a /base
         sb.exec("bash", "-c", SNAPSHOT, timeout=300).wait()
-    p = sb.exec("bash", "-c", "cd /w && timeout 600 bash .sr/run.sh 2>&1 | tail -c 8000; "
+    if script not in (".sr/run.sh", ".sr/prove.sh"):
+        script = ".sr/run.sh"
+    p = sb.exec("bash", "-c", f"cd /w && timeout 600 bash {script} 2>&1 | tail -c 8000; "
                 "echo \"[exit ${PIPESTATUS[0]}]\"", timeout=700)
     out = p.stdout.read()
     p.wait()
@@ -105,7 +108,8 @@ def main(tree):
             "base": json.loads(base_file.read_text()) if base_file.exists() else None}
     had_base = slot["base"] is not None
     try:
-        sys.stdout.write(execute(tree, os.environ.get("SR_SETUP") == "1", slot))
+        sys.stdout.write(execute(tree, os.environ.get("SR_SETUP") == "1", slot, proof=os.environ.get("SR_PROOF") == "1",
+                                 script=os.environ.get("SR_SCRIPT", ".sr/run.sh")))
     finally:
         if slot.get("sb") is not None:
             id_file.write_text(slot["sb"].object_id)
@@ -173,7 +177,8 @@ class Broker:
                     with self.lock:
                         slot = self.slots.setdefault(tree, {"lock": threading.Lock()})
                     with slot["lock"]:
-                        out = self.runner(tree, bool(req.get("setup")), slot, uid=self.uid)
+                        out = self.runner(tree, bool(req.get("setup")), slot, uid=self.uid,
+                                          proof=bool(req.get("proof")), script=str(req.get("script") or ".sr/run.sh"))
                     conn.sendall(out.encode() if isinstance(out, str) else out)
             except Exception as e:  # noqa: BLE001 - report to the verifier, never crash the broker
                 conn.sendall(f"sr-run: sandbox error {type(e).__name__}\n[exit 2]\n".encode())
@@ -212,7 +217,9 @@ def request(payload, sock_path=None):
 
 
 def client(tree):
-    sys.stdout.write(request({"tree": str(Path(tree).resolve()), "setup": os.environ.get("SR_SETUP") == "1"}))
+    sys.stdout.write(request({"tree": str(Path(tree).resolve()), "setup": os.environ.get("SR_SETUP") == "1",
+                              "proof": os.environ.get("SR_PROOF") == "1",
+                              "script": os.environ.get("SR_SCRIPT", ".sr/run.sh")}))
 
 
 def cleanup(root):
