@@ -206,7 +206,8 @@ def sync_pr(st, gh, repo, number, log=print):
         t = by_fp.get(f["fp"]) or by_comment.get(f.get("comment_id"))
         if merged:
             sha = f.get("head_sha")
-            changes.setdefault(sha, changed_since(gh, sha, info["head_sha"]))
+            if sha not in changes:
+                changes[sha] = changed_since(gh, sha, info["head_sha"])
             out = stationed_outcome(f, t, touched(f, changes[sha], t),
                                     anchor_present(gh, f["file"], info["head_sha"], f.get("anchor"), files))
         else:
@@ -219,7 +220,8 @@ def sync_pr(st, gh, repo, number, log=print):
         t = by_comment.get(d.get("comment_id"))
         if merged:
             sha = d.get("head_sha")
-            changes.setdefault(sha, changed_since(gh, sha, info["head_sha"]))
+            if sha not in changes:
+                changes[sha] = changed_since(gh, sha, info["head_sha"])
             out = devin_outcome(d, t, touched(d, changes[sha], t))
         else:
             out = "pr_closed"

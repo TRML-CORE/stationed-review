@@ -160,7 +160,9 @@ def record_job(st, job, status, rec):
         return
     repo, pr, sha = job.get("repo"), job.get("number"), job.get("head_sha")
     rows = st.safe("review", st.insert, "reviews", review_row(job, status, rec), "run_id", False, True, default=[])
-    st.safe("pr", st.insert, "prs", {"repo": repo, "pr": pr, "last_review_at": now_iso()}, "repo,pr")
+    if "store" in rec:  # the repo's config was read and did not opt out; a new review means the PR is open
+        st.safe("pr", st.insert, "prs", {"repo": repo, "pr": pr, "state": "open", "last_review_at": now_iso()},
+                "repo,pr")
     result = rec.get("result")
     if not rows or not result:
         return
