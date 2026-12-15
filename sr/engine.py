@@ -26,7 +26,7 @@ KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved":
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
 FAILED_PROOF_RE = re.compile(r"\b(fail(?:ed|ure)?|sorry|inconclusive|did not prove)\b", re.I)
 ELSEWHERE_RE = re.compile(
-    r"\b(callers?|other modules?|downstream|other files?|call\s+sites?|everywhere\s+it'?s\s+called)\b", re.I)
+    r"\b(callers|other modules?|downstream|other files?|call\s+sites|everywhere\s+it'?s\s+called)\b", re.I)
 FILE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.[A-Za-z0-9_]+):(\d+)\b")
 PROOF_HINT_RE = re.compile(
     r"\b(pars(?:e|er|ing)|amount|money|price|currency|usd|number|numeric|decimal|float|"
@@ -314,10 +314,14 @@ def find(ctx, cfg, repo_dir, log):
             for model_spec in finder_models:
                 tasks.append((c, lens, model_spec, pinfo["files_to_read"]))
 
+    first = threading.Lock()
+
     def run_specialist(task):
         c, lens, model_spec, files_to_read = task
         step = f"find:{c['id']}:{lens}" if len(finder_models) == 1 else f"find:{c['id']}:{lens}:{model_spec}"
-        if budget.exceeded(FIND_SHARE):
+        # The first pass may use the verify share: an expensive planner must not leave the review empty.
+        share = 1.0 if first.acquire(blocking=False) else FIND_SHARE
+        if budget.exceeded(share):
             return c["id"], lens, step, None, {"skipped": "budget"}, "skipped: budget exceeded"
         if remaining(ctx, 120, reserve=900) < 120:
             return c["id"], lens, step, None, {"skipped": "deadline"}, "skipped: job deadline"
@@ -342,7 +346,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors = []
+    errors, overviews, section_titles = [], {}, set()
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -353,14 +357,20 @@ def find(ctx, cfg, repo_dir, log):
                 errors.append(err)
         if not data:
             continue
-        if not review["overview"]:
-            review["overview"], review["sections"] = data["overview"], data["sections"]
+        if data["overview"] and cid not in overviews:
+            overviews[cid] = data["overview"]
+        for sec in data["sections"]:
+            if sec.get("title") not in section_titles:
+                section_titles.add(sec.get("title"))
+                review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)
             review["findings"].append(item)
             by_chunk[cid].append(item)
         _merge_prior(review["prior"], data["prior"])
 
+    # Each chunk's passes describe only that chunk: join their overviews so the summary covers the whole PR.
+    review["overview"] = "\n\n".join(overviews.values())
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
     if tasks and not launched:
@@ -656,10 +666,11 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
         if ok and f.get("anchor"):
             lo, hi = max(1, start - window), min(len(lines), end + window)
             ok = process.norm(f["anchor"]) in process.norm("\n".join(lines[lo - 1:hi]))
-        if ok and ELSEWHERE_RE.search(f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
-            ev_text = ""
-            if isinstance(f.get("verified"), dict):
-                ev_text = f"{f['verified'].get('evidence', '')} {f['verified'].get('output', '')}"
+        verified = f.get("verified") if isinstance(f.get("verified"), dict) else None
+        # Unverified findings were already discounted; a native reproduction needs no caller citation.
+        if ok and verified and verified.get("kind") not in RAN_KINDS and ELSEWHERE_RE.search(
+                f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
+            ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')} {f.get('evidence', '')}"
             caller_ok = False
             for path, line_s in FILE_LINE_RE.findall(ev_text):
                 line_n = int(line_s)

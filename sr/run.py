@@ -1,4 +1,5 @@
 """One review job: fetch, build context, review, publish. Used by the Modal app and the CLI."""
+import json
 import os
 import re
 import subprocess
@@ -8,7 +9,7 @@ from datetime import datetime
 import traceback
 import uuid
 
-from . import VERSION, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
+from . import VERSION, chunk, claude, config, context, devin, engine, gitctx, learn, post, process, state, store
 from .github import GitHub
 from .redact import clean, redact
 
@@ -114,7 +115,13 @@ def run_job(job, log=print, gh=None, st=None):
         return status
     finally:
         try:
-            store.record_job(st, job, status, rec)
+            record_file = os.environ.get("SR_RECORD_FILE")
+            if st is None and record_file:
+                # On Modal the store key stays with root, which records this file after the job exits.
+                with open(record_file, "w") as fh:
+                    json.dump({"status": status, "rec": rec}, fh, default=str)
+            else:
+                store.record_job(st, job, status, rec)
         except Exception as e:  # noqa: BLE001 - recording must never fail the review
             log("store: " + redact(str(e))[:300])
 
@@ -143,8 +150,9 @@ def _run_job(job, log, gh, rec, st=None):
                 return "off"
             ctx = build_context(workdir, job["base_ref"], job["head_sha"], pr, prior, cfg)
             rec.update(diff_lines=store.diff_lines(ctx["hunk_diff"]), files=len(ctx["files"]))
-            if not any(not process.ignored(f, cfg["paths_ignore"]) for f in ctx["files"]):
-                summary = "No changed files in diff." if not ctx["files"] else "Only ignored paths changed."
+            if not chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"]):
+                summary = ("No changed files in diff." if not ctx["files"]
+                           else "Only ignored, generated, lock or vendored files changed.")
                 gh.check(check_id, status="completed", conclusion="success",
                          output={"title": "Nothing to review", "summary": summary})
                 return "ignored"
@@ -157,6 +165,10 @@ def _run_job(job, log, gh, rec, st=None):
             ctx["deadline"] = job_deadline(job, started)
             if cfg.get("learned_rules", True) and st is not None:
                 ctx["learned_rules"] = learn.load_active_rules(st, job["repo"], limit=cfg.get("max_learned_rules"))
+            elif cfg.get("learned_rules", True) and isinstance(job.get("learned_rules"), list):
+                # Prefetched by root on Modal, where the job runs without the store key.
+                cap = cfg.get("max_learned_rules")
+                ctx["learned_rules"] = job["learned_rules"] if cap is None else job["learned_rules"][:max(0, int(cap))]
             if cfg["skip_devin_duplicates"]:
                 # Leave the review itself at least 30 minutes before the deadline.
                 wait_s = max(0, min(600, ctx["deadline"] - time.time() - 1800))

@@ -130,6 +130,11 @@ class ExtractBatch(unittest.TestCase):
         self.assertEqual(matches[0]["rule_id"], 7)
 
 
+TWO_PEOPLE = [{"external_id": e, "pr": 1, "sentiment": "positive", "author": a}
+              for e, a in (("a", "alice"), ("b", "bob"), ("c", "alice"))]
+ONE_PERSON = [{"external_id": e, "pr": 1, "sentiment": "positive", "author": "mallory"} for e in ("x", "y", "z")]
+
+
 class LifecycleAndReplayGate(unittest.TestCase):
     def test_candidate_activation_thresholds(self):
         st = FakeStore()
@@ -137,7 +142,10 @@ class LifecycleAndReplayGate(unittest.TestCase):
         rules = [
             # Eligible: 3 signals across 2 PRs, 0 against
             {"id": 1, "repo": "o/r", "text": "In this repo, rule 1.", "status": "candidate",
-             "evidence_for": 3, "evidence_against": 0, "evidence_prs": [10, 11]},
+             "evidence_for": 3, "evidence_against": 0, "evidence_prs": [10, 11], "feedback_ids": ["a", "b", "c"]},
+            # Enough signals, but all from one person
+            {"id": 5, "repo": "o/r", "text": "In this repo, rule 5.", "status": "candidate",
+             "evidence_for": 3, "evidence_against": 0, "evidence_prs": [10, 11], "feedback_ids": ["x", "y", "z"]},
             # Too few PRs (only 1 PR)
             {"id": 2, "repo": "o/r", "text": "In this repo, rule 2.", "status": "candidate",
              "evidence_for": 4, "evidence_against": 0, "evidence_prs": [10]},
@@ -149,10 +157,11 @@ class LifecycleAndReplayGate(unittest.TestCase):
              "evidence_for": 5, "evidence_against": 1, "evidence_prs": [10, 11, 12]},
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            out = learn.evaluate_lifecycle(st, rules, [], now=NOW, log=logs.append,
+            out = learn.evaluate_lifecycle(st, rules, TWO_PEOPLE + ONE_PERSON, now=NOW, log=logs.append,
                                            eval_dir=Path(tmp) / "missing_eval")
         self.assertEqual(out["activated"], [1])
-        self.assertEqual(out["blocked"], [])
+        self.assertEqual(out["blocked"], [5])
+        self.assertIn("needs feedback from 2 people, has 1", rules[1]["status_reason"])
         self.assertTrue(any("replay gate skipped" in m for m in logs))
         transitions = st.table("POST", "rule_transitions")
         self.assertEqual(len(transitions), 1)
@@ -174,15 +183,15 @@ class LifecycleAndReplayGate(unittest.TestCase):
             logs = []
             rules = [
                 {"id": 10, "repo": "o/r", "text": "In this repo, drop recall.", "status": "candidate",
-                 "evidence_for": 3, "evidence_against": 0, "evidence_prs": [1, 2]},
+                 "evidence_for": 3, "evidence_against": 0, "evidence_prs": [1, 2], "feedback_ids": ["a", "b", "c"]},
                 {"id": 11, "repo": "o/r", "text": "In this repo, keep recall.", "status": "candidate",
-                 "evidence_for": 3, "evidence_against": 0, "evidence_prs": [1, 2]},
+                 "evidence_for": 3, "evidence_against": 0, "evidence_prs": [1, 2], "feedback_ids": ["a", "b", "c"]},
             ]
             # Ensure fresh import of temp eval package
             import sys
             sys.modules.pop("eval", None)
             try:
-                out = learn.evaluate_lifecycle(st, rules, [], now=NOW, log=logs.append, eval_dir=eval_dir)
+                out = learn.evaluate_lifecycle(st, rules, TWO_PEOPLE, now=NOW, log=logs.append, eval_dir=eval_dir)
             finally:
                 sys.modules.pop("eval", None)
             self.assertEqual(out["blocked"], [10])
@@ -208,9 +217,10 @@ class LifecycleAndReplayGate(unittest.TestCase):
              "activated_at": iso_ago(10), "feedback_ids": ["neg:support"]},
         ]
         signals = [
-            {"external_id": "neg:stored", "pr": 5, "sentiment": "negative", "created_at": iso_ago(3), "finding": None},
+            {"external_id": "neg:stored", "pr": 5, "sentiment": "negative", "created_at": iso_ago(3), "finding": None,
+             "author": "alice"},
             {"external_id": "neg:cited", "pr": 6, "sentiment": "negative", "created_at": iso_ago(1),
-             "finding": {"title": "Broken rule [rule:20]", "anchor": ""}},
+             "finding": {"title": "Broken rule [rule:20]", "anchor": ""}, "author": "bob"},
             {"external_id": "neg:old", "pr": 7, "sentiment": "negative", "created_at": iso_ago(20), "finding": None},
             {"external_id": "neg:recent", "pr": 8, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
             {"external_id": "neg:support", "pr": 9, "sentiment": "negative", "created_at": iso_ago(2), "finding": None},
@@ -224,6 +234,23 @@ class LifecycleAndReplayGate(unittest.TestCase):
         self.assertIn("2 negative signals in last 14 days", tr["reason"])
 
 
+    def test_negatives_from_one_person_do_not_disable_a_rule(self):
+        st = FakeStore()
+        rules = [{"id": 30, "repo": "o/r", "text": "Rule 30", "status": "active", "activated_at": iso_ago(10),
+                  "contradict_ids": ["n1", "n2"]}]
+        signals = [{"external_id": n, "pr": i, "sentiment": "negative", "created_at": iso_ago(1), "finding": None,
+                    "author": "mallory"} for i, n in enumerate(["n1", "n2"])]
+        out = learn.evaluate_lifecycle(st, rules, signals, now=NOW, log=lambda m: None)
+        self.assertEqual(out["disabled"], [])
+
+    def test_select_all_pages_past_the_row_cap(self):
+        class Paged(FakeStore):
+            def select(self, table, filters=None, columns="*", limit=None):
+                start = filters["offset"]
+                return [{"id": i} for i in range(start, min(start + limit, 5))]
+        self.assertEqual(len(learn.select_all(Paged(), "feedback", {}, page=2)), 5)
+
+
 class RunRepoAndBatching(unittest.TestCase):
     def test_batches_unprocessed_signals_and_preserves_human_edits(self):
         existing = [
@@ -234,9 +261,11 @@ class RunRepoAndBatching(unittest.TestCase):
         ]
         feedback = [
             {"external_id": "reaction:old", "repo": "o/r", "pr": 1, "source": "stationed", "fp": "f1",
-             "kind": "reaction", "sentiment": "negative", "body": "THUMBS_DOWN", "created_at": iso_ago(5)},
+             "kind": "reaction", "sentiment": "negative", "body": "THUMBS_DOWN", "created_at": iso_ago(5),
+             "author": "alice"},
             {"external_id": "reply:new1", "repo": "o/r", "pr": 2, "source": "stationed", "fp": "f2",
-             "kind": "reply", "sentiment": "negative", "body": "intended", "created_at": iso_ago(2)},
+             "kind": "reply", "sentiment": "negative", "body": "intended", "created_at": iso_ago(2),
+             "author": "bob"},
             {"external_id": "human:new2", "repo": "o/r", "pr": 3, "source": "human", "fp": None,
              "kind": "human_comment", "sentiment": None, "body": "use UTC", "created_at": iso_ago(1)},
             {"external_id": "human:new3", "repo": "o/r", "pr": 4, "source": "human", "fp": None,
@@ -381,6 +410,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
              mock.patch.object(run, "resolve_base", return_value=("refs/remotes/origin/main", "b" * 40)), \
              mock.patch.object(run.gitctx, "show", return_value="skip_devin_duplicates: false\n"), \
              mock.patch.object(run, "build_context", return_value={"files": ["a.py"], "hunk_diff": "+x\n",
+                                                                   "diff": "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x\n",
                                                                    "since_sha": None, "rules": {}, "prior_open": []}), \
              mock.patch.object(run.engine, "review", side_effect=fake_review), \
              mock.patch.object(run.post, "publish"):

@@ -224,6 +224,18 @@ class EvidenceChecks(unittest.TestCase):
         self.assertEqual(res[3]["confidence"], 0.8)
 
 
+    def test_caller_check_skips_unverified_and_natively_reproduced_findings(self):
+        d, repo, head = self._make_repo({"app/parser.py": "def parse(s):\n    return float(s)\n"})
+        self.addCleanup(d.cleanup)
+        base = dict(file="app/parser.py", start_line=1, end_line=2, anchor="return float(s)",
+                    title="Parse fails", explanation="breaks callers", trigger="a caller passes '1,000'")
+        unverified = cand(**base, confidence=0.72)
+        ran = cand(**base, confidence=0.85, verified={"kind": "ran", "method": "ran", "evidence": "ValueError"})
+        res = engine.check_evidence([unverified, ran], repo, head)
+        self.assertEqual(res[0]["confidence"], 0.72)
+        self.assertIsNotNone(res[1]["verified"])
+        self.assertEqual(res[1]["confidence"], 0.85)
+
 class EvidenceLadderAndPost(unittest.TestCase):
     def test_schema_has_evidence_ladder(self):
         props = schema.VERIFY_SCHEMA["properties"]["verdicts"]["items"]["properties"]["evidence"]["properties"]

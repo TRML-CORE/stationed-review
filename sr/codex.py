@@ -153,7 +153,9 @@ def run(prompt, cwd, tools, schema, model="gpt-5.4", max_turns=40, timeout=1500,
         schema_file.write_text(json.dumps(strict_schema(schema)))
         cmd = [binary, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                "--model", model, "--output-schema", str(schema_file),
-               "--output-last-message", str(out_file), "--json"]
+               "--output-last-message", str(out_file), "--json",
+               # AGENTS.md in the PR checkout is untrusted; base-branch rules arrive in the prompt.
+               "-c", "project_doc_max_bytes=0"]
         mapped = EFFORT_MAP.get(effort) if effort else None
         if mapped:
             cmd += ["-c", f"model_reasoning_effort={mapped}"]

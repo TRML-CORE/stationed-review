@@ -9,6 +9,7 @@ PATTERNS = [
     re.compile(r"Bearer\s+[A-Za-z0-9_\-\.]{20,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"xox[abpr]-[A-Za-z0-9\-]{10,}"),
+    re.compile(r"sb_secret_[A-Za-z0-9_\-]{20,}"),
     re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
 ]

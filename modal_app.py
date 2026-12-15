@@ -74,10 +74,37 @@ def share_modal_socket(environ=os.environ):
         os.chmod(sock, 0o770)
 
 
+def prefetch_rules(repo, environ=os.environ, log=print):
+    """Active learned rules for the repo, read as root so the job itself never needs the store key."""
+    from sr import learn as sr_learn, store as sr_store
+    try:
+        return sr_learn.load_active_rules(sr_store.from_env(log, environ), repo)
+    except Exception as e:  # noqa: BLE001 - a store outage must not block the review
+        log(f"learned rules: {type(e).__name__}")
+        return []
+
+
+def record_review(job, path, environ=os.environ, log=print):
+    """Store the job's record as root, so the `sr` user running the agent never holds the store key."""
+    from sr import store as sr_store
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = {"status": "failed", "rec": {"error": "the review exited without a record"}}
+    rec = data.get("rec") if isinstance(data.get("rec"), dict) else {}
+    rec.setdefault("run_id", os.urandom(6).hex())
+    try:
+        sr_store.record_job(sr_store.from_env(log, environ), job, data.get("status") or "failed", rec)
+    except Exception as e:  # noqa: BLE001 - recording must never fail the review
+        log(f"store: {type(e).__name__}")
+
+
 @app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
     path = "/tmp/job.json"
+    job = dict(job, learned_rules=prefetch_rules(job.get("repo")))
     with open(path, "w") as f:
         json.dump(job, f)
     os.chmod(path, 0o600)
@@ -85,10 +112,15 @@ def review(job: dict):
     env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
     env.pop("SR_JOB_SECRET", None)
     env.pop("SR_GITHUB_TOKEN", None)
+    env.pop("SR_STORE_URL", None)
+    env.pop("SR_STORE_KEY", None)
+    record = "/tmp/record.json"
+    env["SR_RECORD_FILE"] = record
     pick_claude_token(env)
     share_modal_socket()
     subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
                    cwd="/opt/stationed-review", env=env, check=False)
+    record_review(job, record)
 
 
 @app.function(secrets=[secret, store], schedule=modal.Period(hours=1), timeout=1800)

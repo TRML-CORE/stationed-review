@@ -137,6 +137,7 @@ class ModelsAndCodex(unittest.TestCase):
         def fake_subproc(cmd, **kw):
             self.assertIn("exec", cmd)
             self.assertIn("read-only", cmd)
+            self.assertIn("project_doc_max_bytes=0", cmd)
             out_idx = cmd.index("--output-last-message") + 1
             Path(cmd[out_idx]).write_text(json.dumps({"overview": "ok", "sections": [], "findings": []}))
             jsonl = "\n".join([
@@ -255,6 +256,42 @@ class FinderTopology(unittest.TestCase):
             engine.review(make_ctx(diff), cfg, ".", log=lambda *_: None)
         self.assertEqual(calls, 2)
         mverify.assert_called_once()
+
+    def test_first_pass_runs_after_an_expensive_planner(self):
+        diff = make_file_diff("src/a.py", 40)
+        cfg = config.load("effort: deep\nmax_parallel: 1\nplanner_model: ''\nblind_spot: false\nbudget: {max_cost_usd: 1.0}\n")
+        calls = 0
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            nonlocal calls
+            calls += 1
+            return {"overview": "o", "sections": [], "findings": [make_finding()], "prior": []}, {
+                "cost_usd": 0.1, "turns": 5, "model": model, "provider": "claude"
+            }
+
+        ctx = make_ctx(diff)
+        with mock.patch.object(models, "run", side_effect=fake_run), \
+                mock.patch.object(engine.plan, "plan", side_effect=lambda ctx, chunks, cfg, *a, budget, **k: (
+                    budget.add({"cost_usd": 0.75}) or {c["id"]: {"perspectives": ["correctness", "security"],
+                                                                 "files_to_read": []} for c in chunks}, None)):
+            review, _ = engine.find(ctx, cfg, ".", log=lambda *_: None)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(review["findings"]), 1)
+
+    def test_overview_and_sections_cover_every_chunk(self):
+        diff = make_file_diff("src/a.py", 40) + make_file_diff("lib/b.py", 40)
+        cfg = config.load("effort: quick\nplanner_model: ''\nblind_spot: false\nchunk_max_lines: 50\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            name = "a" if "src/a.py" in prompt.split("UNTRUSTED")[-1] else "b"
+            return {"overview": f"changes {name}", "sections": [{"title": name, "files": []}],
+                    "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1, "model": model, "provider": "claude"}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            review, _ = engine.find(make_ctx(diff), cfg, ".", log=lambda *_: None)
+        self.assertEqual(sorted(s["title"] for s in review["sections"]), ["a", "b"])
+        self.assertIn("changes a", review["overview"])
+        self.assertIn("changes b", review["overview"])
 
     def test_budget_stops_launching_new_passes_and_verify(self):
         diff = make_file_diff("src/a.py", 40)
