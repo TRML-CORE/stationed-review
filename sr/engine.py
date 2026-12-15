@@ -320,7 +320,9 @@ def find(ctx, cfg, repo_dir, log):
             budget.add(meta)
             return c["id"], lens, step, schema.check_review(data), meta, None
         except (models.ModelError, claude.ClaudeError, json.JSONDecodeError) as e:
-            return c["id"], lens, step, None, {}, str(e)
+            meta = getattr(e, "meta", None) or {}
+            budget.add(meta)
+            return c["id"], lens, step, None, meta, str(e)
 
     workers = max(1, min(cfg.get("max_parallel", 4), len(tasks)))
     with ThreadPoolExecutor(workers) as pool:

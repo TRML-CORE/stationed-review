@@ -15,7 +15,9 @@ FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
 
 class CodexError(RuntimeError):
-    pass
+    def __init__(self, msg="", meta=None):
+        super().__init__(msg)
+        self.meta = meta or {}
 
 
 def child_env(environ=None):
@@ -109,9 +111,9 @@ def run(prompt, cwd, tools, schema, model="gpt-5.4", max_turns=40, timeout=1500,
     meta = {"duration_ms": int((time.time() - started) * 1000), "cost_usd": cost_usd,
             "turns": turns or None, "model": model, "provider": "codex"}
     if err_msg:
-        raise CodexError(err_msg[:400])
+        raise CodexError(err_msg[:400], meta)
     data = _extract_json(raw_out) or _extract_json(last_text)
     if not isinstance(data, dict):
         detail = (r.stderr or r.stdout).strip()[-400:]
-        raise CodexError(f"exit {r.returncode}: {detail or 'no structured output'}")
+        raise CodexError(f"exit {r.returncode}: {detail or 'no structured output'}", meta)
     return data, meta
