@@ -22,6 +22,14 @@ skip_devin_duplicates: true
 verify: { setup: ["pip install -r requirements.txt"], test: "./scripts/test.sh" }
 ```
 
+## Learned rules
+
+`python3 -m sr learn` (weekly on Modal) turns stored PR feedback into rules in `stationed_review.rules`.
+A rule becomes `active` after 3 supporting signals on 2 PRs from 2 people, and `disabled` after
+2 negative signals from 2 people within 14 days. To turn a rule off, set `status = 'disabled'`;
+don't delete it, or the same feedback can recreate it. To turn one back on, set `status = 'active'`
+and `activated_at = now()`, so older negatives don't disable it again.
+
 ## Run
 
 ```sh

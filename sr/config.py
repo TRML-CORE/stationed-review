@@ -37,7 +37,7 @@ DEFAULTS = {
 # Thresholds for the cross-repo detectors (sr/detectors.py -> stationed_review.run_detectors).
 DETECTORS = {"large_diff": 200, "cost_factor": 2, "baseline_days": 14, "min_baseline": 5, "traced_max": 0.5,
              "traced_window": 20, "traced_min": 5, "dup_max": 0.5, "dup_window": 20, "dup_min": 5}
-LEARN = {"min_signals": 3, "min_prs": 2, "disable_negatives": 2, "disable_window_days": 14,
+LEARN = {"min_signals": 3, "min_prs": 2, "min_authors": 2, "disable_negatives": 2, "disable_window_days": 14,
          "batch_size": 40, "lookback_days": 30, "max_rules": 20}
 TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}

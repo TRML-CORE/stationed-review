@@ -126,6 +126,26 @@ class Record(unittest.TestCase):
         store.record_job(st, JOB, "posted", {"store": False, "started": 1.0})
         self.assertEqual(st.calls, [])
 
+    def test_pr_row_reopens_only_once_the_config_is_known(self):
+        st = FakeStore({("POST", "reviews"): [{"id": 1}]})
+        store.record_job(st, JOB, "posted", {"store": True, "started": 1.0, "run_id": "r"})
+        self.assertEqual(st.table("POST", "prs")[0][2][0]["state"], "open")
+        st = FakeStore({("POST", "reviews"): [{"id": 1}]})
+        store.record_job(st, JOB, "superseded", {"started": 1.0, "run_id": "r"})
+        self.assertEqual(st.table("POST", "prs"), [])
+
+    def test_run_job_writes_the_record_file_instead_of_the_store(self):
+        import json, tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "record.json")
+            with mock.patch.dict(os.environ, {"SR_RECORD_FILE": path, "SR_STORE_URL": "", "SR_STORE_KEY": ""}), \
+                    mock.patch.object(store, "record_job") as rj:
+                self.assertEqual(run.run_job(JOB, log=lambda m: None, gh=GH(head="b" * 40)), "superseded")
+            rj.assert_not_called()
+            data = json.load(open(path))
+        self.assertEqual(data["status"], "superseded")
+        self.assertIn("run_id", data["rec"])
+
     def test_failed_review_without_review_row_skips_findings(self):
         st = FakeStore({("POST", "reviews"): store.StoreError("down")})
         store.record_job(st, JOB, "posted", {"started": 1.0, "run_id": "r", "result": result()})
@@ -231,8 +251,11 @@ class Outcomes(unittest.TestCase):
             def repo_path(self, rest):
                 return "/repos/o/r" + rest
 
+            compares = 0
+
             def call(self, method, path):
                 if "/compare/" in path:
+                    G.compares += 1
                     return {"files": [{"filename": "a.py", "patch": "@@ -3,2 +3,2 @@"}]}
                 import base64
                 return {"content": base64.b64encode(b"x = 1\n").decode()}
@@ -253,6 +276,7 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(got["prs?repo=eq.o%2Fr&pr=eq.3"]["state"], "merged")
         self.assertEqual(got["findings?repo=eq.o%2Fr&pr=eq.3&fp=eq.n1"]["thread_resolved"], True)
         self.assertEqual(rate, round(2 / 3, 3))
+        self.assertEqual(G.compares, 2)  # one per head SHA, not one per finding
 
     def test_cron_skips_without_store_or_token(self):
         logs = []
