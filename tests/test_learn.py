@@ -286,11 +286,29 @@ class RunRepoAndBatching(unittest.TestCase):
         self.assertIn("store not configured", logs[0])
 
 
+def by_repo(rows):
+    """PostgREST-like GET: filter rows on the repo=eq. value and honour limit."""
+    from urllib.parse import parse_qs, urlsplit
+
+    def respond(method, path, body, prefer):
+        q = parse_qs(urlsplit(path).query)
+        repo = q["repo"][0].removeprefix("eq.")
+        got = [r for r in rows if r["repo"] == repo]
+        return got[:int(q["limit"][0])] if "limit" in q else got
+    return respond
+
+
 class ActiveRulesAndPrompts(unittest.TestCase):
+    def test_older_repo_rules_not_displaced_by_global_rules(self):
+        rows = [{"id": i, "repo": "*", "text": f"Global rule {i}"} for i in range(1, 30)] + \
+               [{"id": 100, "repo": "o/r", "text": "Repo rule"}]
+        got = learn.load_active_rules(FakeStore({("GET", "rules"): by_repo(rows)}), "o/r")
+        self.assertEqual((len(got), got[0]["id"]), (20, 100))
+
     def test_load_active_rules_prefers_repo_and_caps_at_20(self):
         rows = [{"id": i, "repo": "*", "text": f"Global rule {i}"} for i in range(1, 15)] + \
                [{"id": 100 + i, "repo": "o/r", "text": f"Repo rule {i}"} for i in range(1, 12)]
-        st = FakeStore({("GET", "rules"): rows})
+        st = FakeStore({("GET", "rules"): by_repo(rows)})
         got = learn.load_active_rules(st, "o/r", limit=50)
         self.assertEqual(len(got), 20)
         self.assertEqual(got[0]["repo"], "o/r")
@@ -323,7 +341,7 @@ class ActiveRulesAndPrompts(unittest.TestCase):
 
     def test_run_job_loads_active_rules_into_ctx(self):
         st = FakeStore({
-            ("GET", "rules"): [{"id": 5, "repo": "o/r", "text": "In this repo, use utc."}],
+            ("GET", "rules"): by_repo([{"id": 5, "repo": "o/r", "text": "In this repo, use utc."}]),
             ("POST", "reviews"): [{"id": 1}],
         })
         seen_ctx = {}

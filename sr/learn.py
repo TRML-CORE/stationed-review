@@ -101,16 +101,14 @@ def load_active_rules(st, repo, limit=None):
     cap = config.LEARN["max_rules"] if limit is None else min(int(limit), config.LEARN["max_rules"])
     if cap <= 0:
         return []
-    rows = st.safe(
-        "learned rules",
-        st.select,
-        "rules",
-        {"status": "active", "repo": f"in.({repo},*)", "order": "updated_at.desc"},
-        "id,repo,text",
-        cap,
-        default=[],
-    ) or []
-    ordered = sorted(rows, key=lambda r: 0 if r.get("repo") == repo else 1)
+    def active(repo_filter, n):
+        return st.safe("learned rules", st.select, "rules",
+                       {"status": "active", "repo": repo_filter, "order": "updated_at.desc"},
+                       "id,repo,text", n, default=[]) or []
+
+    ordered = active(repo, cap)
+    if len(ordered) < cap:
+        ordered += active("*", cap - len(ordered))
     out = []
     for r in ordered[:cap]:
         text = _clean_rule(r.get("text"))
