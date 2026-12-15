@@ -157,6 +157,8 @@ def record_job(st, job, status, rec):
     if "store" in rec:  # the repo's config was read and did not opt out; a new review means the PR is open
         st.safe("pr", st.insert, "prs", {"repo": repo, "pr": pr, "state": "open", "last_review_at": now_iso()},
                 "repo,pr")
+        for table in ("findings", "devin_findings"):  # a reopened PR's findings get a merge outcome again
+            st.safe("reopen", st.update, table, {"repo": repo, "pr": pr, "outcome": "pr_closed"}, {"outcome": None})
     result = rec.get("result")
     if not rows or not result:
         return
