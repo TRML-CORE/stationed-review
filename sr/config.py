@@ -33,6 +33,7 @@ DEFAULTS = {
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500, "max_cost_usd": 6.0},
     "verify": {"enabled": True, "setup": [], "test": "", "votes": None, "proof": "off"},
     "store": True,                # record reviews/findings when SR_STORE_URL + SR_STORE_KEY are set
+    "eval": {"judge_openai_model": "gpt-4.1", "judge_claude_model": "sonnet"},
 }
 # Thresholds for the cross-repo detectors (sr/detectors.py -> stationed_review.run_detectors).
 DETECTORS = {"large_diff": 200, "cost_factor": 2, "baseline_days": 14, "min_baseline": 5, "traced_max": 0.5,
