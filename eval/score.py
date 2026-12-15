@@ -309,9 +309,12 @@ def score_run(replay_path, keys_path, judge=None, out_json=None, out_md=None):
     keys_by_id = {k["id"]: k for k in read_jsonl(keys_path)}
     judge = judge or JudgeClient()
 
-    per_pr = []
+    per_pr, failed = [], []
     for rec in replays:
         cid = rec["case_id"]
+        if rec.get("error") or rec.get("status") == "failed":
+            failed.append({"case_id": cid, "error": (rec.get("error") or "")[:300]})
+            continue
         key = keys_by_id.get(cid, {"id": cid})
         per_pr.append(score_case(cid, rec, key, judge))
 
@@ -332,6 +335,7 @@ def score_run(replay_path, keys_path, judge=None, out_json=None, out_md=None):
     report = {
         "judge_backend": judge.backend,
         "cases": len(per_pr),
+        "failed_cases": failed,
         "recall_devin_fixed": _ratio(df_num, df_den),
         "devin_fixed_total": df_den,
         "recall_incidents": _ratio(inc_num, inc_den),
@@ -375,7 +379,8 @@ def render_markdown(report):
     lines = [
         "# Stationed Review Benchmark Report",
         "",
-        f"Judge backend: `{report['judge_backend']}` · Cases: {report['cases']}",
+        f"Judge backend: `{report['judge_backend']}` · Cases: {report['cases']}"
+        f" · Failed (not scored): {len(report.get('failed_cases') or [])}",
         "",
         "## Summary",
         "",
