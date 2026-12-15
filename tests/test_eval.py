@@ -45,6 +45,11 @@ class EvalConfigTests(unittest.TestCase):
         self.assertEqual(tok, "pat-j")
 
 
+    def test_resolve_token_without_gh_returns_none(self):
+        with mock.patch.object(eval_config.subprocess, "run", side_effect=FileNotFoundError("gh")):
+            self.assertIsNone(eval_config.resolve_token(None, environ={}))
+
+
 class EvalBuildTests(unittest.TestCase):
     def _sample_pr(self, number, sticky_body=""):
         return {

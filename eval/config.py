@@ -48,7 +48,10 @@ def resolve_token(entry=None, environ=None, gh_fallback=True):
         if env.get(key):
             return env[key]
     if gh_fallback:
-        r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        try:
+            r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        except OSError:  # no gh: public repos still clone without a token
+            return None
         if r.returncode == 0 and r.stdout.strip():
             return r.stdout.strip()
     return None
