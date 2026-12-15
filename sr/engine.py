@@ -606,6 +606,7 @@ def apply_verdicts(cands, verdicts):
             if "votes" in v:
                 verified["votes"] = v["votes"]
             c["verified"] = verified
+            c["found_confidence"] = c["confidence"]
             c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))
             sev = v.get("severity")
             if sev in schema.PAIRS[c["category"]] and sev != c["severity"]:
@@ -653,9 +654,12 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
                     break
             ok = caller_ok
         if not ok:
+            # Rejected evidence counts as unverified: drop the verifier's confidence boost and keep the
+            # milder of the finder's and verifier's severity.
             f["verified"] = None
-            f["confidence"] = round(f["confidence"] * 0.7, 3)
-            f["severity"] = f.pop("found_severity", f["severity"])
+            f["confidence"] = round(f.pop("found_confidence", f["confidence"]) * 0.8, 3)
+            found = f.pop("found_severity", f["severity"])
+            f["severity"] = max(found, f["severity"], key=process.SEV_RANK.get)
         out.append(f)
     return out
 

@@ -69,6 +69,13 @@ class Votes(unittest.TestCase):
             out = engine.check_evidence([c], ".", "HEAD")[0]
         self.assertEqual((out["severity"], out["verified"]), ("non_severe", None))
 
+    def test_rejected_evidence_keeps_downgrade_and_finder_confidence(self):
+        c = engine.apply_verdicts([cand(id="c1", severity="severe", confidence=0.5)],
+                                  {"c1": ev("confirmed", "ran", command="t", output="x", severity="non_severe")})[0]
+        with mock.patch.object(engine.gitctx, "show", return_value=None):
+            out = engine.check_evidence([c], ".", "HEAD")[0]
+        self.assertEqual((out["severity"], out["confidence"]), ("non_severe", 0.4))
+
     def test_majority_required_to_confirm(self):
         cs = [cand(id="c1")]
         # 1 of 2 confirmed -> unverified
