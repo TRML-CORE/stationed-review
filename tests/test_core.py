@@ -118,6 +118,11 @@ class Process(unittest.TestCase):
         fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
         self.assertEqual((len(fixed), still), (1, []))
 
+    def test_capped_in_diff_finding_keeps_anchor_check(self):
+        p = dict(finding(), fp="p", inline=False, in_diff=True)
+        fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
+        self.assertEqual((fixed, len(still)), ([], 1))
+
     def test_finding_found_again_is_not_fixed(self):
         p = dict(finding(), fp="p", inline=False)
         again = dict(finding(), fp="p")
@@ -161,7 +166,7 @@ class Redact(unittest.TestCase):
 class Config(unittest.TestCase):
     def test_merge_and_bad_values(self):
         cfg = config.load("mode: weird\neffort: deep\nverify: {test: ./scripts/test.sh}\nunknown: 1\n")
-        self.assertEqual(cfg["mode"], "shadow")
+        self.assertEqual(cfg["mode"], "on")
         self.assertEqual(cfg["effort"], "deep")
         self.assertEqual(cfg["verify"]["test"], "./scripts/test.sh")
         self.assertTrue(cfg["verify"]["enabled"])
@@ -205,7 +210,7 @@ class Publish(unittest.TestCase):
     def test_shadow_posts_no_threads(self):
         gh = FakeGH()
         f = dict(finding(), fp="f1", inline=True, verified={"method": "ran", "command": "pytest t.py", "output": "FAILED"})
-        cfg = dict(config.DEFAULTS)
+        cfg = dict(config.DEFAULTS, mode="shadow")
         st = post.publish(gh, 5, "b" * 40, 9, self.result(new=[f]), state.empty(), None, cfg, dict(self.meta))
         names = [c[0] for c in gh.calls]
         self.assertNotIn("review", names)
