@@ -263,7 +263,7 @@ def review(ctx, cfg, repo_dir, log=print):
     found, metas = find(ctx, cfg, repo_dir, log)
     hunks = gitctx.hunks(ctx.get("hunk_diff") or ctx["diff"])
     pre, _ = process.select(found["findings"], hunks, dict(cfg, min_confidence=cfg["min_confidence"] * 0.6,
-                                                             max_findings=20))
+                                                             max_findings=20, max_nits=20))
     _, still, fresh_pre = process.reconcile(ctx["prior_open"], found["prior"], pre, lambda p: True)
     cands = [dict(c, id=f"c{i + 1}") for i, c in enumerate(fresh_pre)]
     verdicts, vmeta = verify(cands, ctx, cfg, repo_dir, log)

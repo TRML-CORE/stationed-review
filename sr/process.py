@@ -83,7 +83,7 @@ def select(findings, hunks_by_file, cfg):
         f_tag = tag(f)
         summary_only = placed is None or (f_tag == "Pre-existing" and
                                           (f["severity"] in BLOCKING or f["category"] == "security"))
-        f = dict(f, tag=f_tag, inline=not summary_only,
+        f = dict(f, tag=f_tag, inline=not summary_only, in_diff=placed is not None,
                  orig_lines=f.get("orig_lines") or (f["start_line"], f["end_line"]))
         if placed and not summary_only:
             f["start_line"], f["end_line"] = placed
@@ -115,7 +115,7 @@ def reconcile(prior_open, model_prior, new, anchor_present):
     prior_open: list of state findings; model_prior: {fp: status}; anchor_present(f) -> bool.
     A finding is fixed when the model says fixed/obsolete and its anchor is gone or moved,
     or when the model says obsolete. Model 'fixed' with the anchor untouched stays open, except for
-    summary-only findings: their anchor is unchanged code outside the diff by definition.
+    findings outside the diff: their anchor is unchanged code by definition.
     """
     def repeats(f, p):
         return f["fp"] == p["fp"] or (overlaps(f, p) and f["category"] == p["category"])
@@ -123,7 +123,8 @@ def reconcile(prior_open, model_prior, new, anchor_present):
     fixed, still = [], []
     for p in prior_open:
         status = model_prior.get(p["fp"], "still_open")
-        closed = status == "obsolete" or (status == "fixed" and (p.get("inline") is False or not anchor_present(p)))
+        outside = p.get("in_diff") is False or (p.get("in_diff") is None and p.get("inline") is False)
+        closed = status == "obsolete" or (status == "fixed" and (outside or not anchor_present(p)))
         # A finding found again this round is not fixed, whatever the model said about it.
         if closed and not any(repeats(f, p) for f in new):
             fixed.append(p)
