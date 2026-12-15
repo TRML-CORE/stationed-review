@@ -25,11 +25,14 @@ app = modal.App("stationed-review", image=reviewer_image())
 secret = modal.Secret.from_name("stationed-review")
 
 
-def pick_claude_token(env: dict, choose=random.choice) -> dict:
-    """Spread reviews over the subscriptions in CLAUDE_OAUTH_TOKEN_<n>; the agent only sees the one picked."""
+def pick_claude_token(env: dict, shuffle=lambda p: random.sample(p, len(p))) -> dict:
+    """Spread reviews over the subscriptions in CLAUDE_OAUTH_TOKEN_<n>, in random order; the reviewer falls back
+    down SR_CLAUDE_TOKENS when an org blocks Claude Code, and each agent only sees the token it runs with."""
     pool = sorted(k for k in env if k.startswith("CLAUDE_OAUTH_TOKEN_") and env[k])
     if pool:
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = env[choose(pool)]
+        order = [env[k] for k in shuffle(pool)]
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = order[0]
+        env["SR_CLAUDE_TOKENS"] = "\n".join(order)
     for k in pool:
         env.pop(k)
     return env
