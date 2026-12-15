@@ -39,9 +39,12 @@ def org_blocks(token: str) -> bool:
     try:
         urllib.request.urlopen(req, timeout=20).close()
     except urllib.error.HTTPError as e:
-        body = e.read().decode(errors="replace").lower()
+        try:
+            body = e.read().decode(errors="replace").lower()
+        except Exception:  # a probe problem must never stop the review from starting
+            return False
         return e.code == 403 and any(m in body for m in BLOCKED_MARKERS)
-    except OSError:
+    except Exception:
         pass
     return False
 
