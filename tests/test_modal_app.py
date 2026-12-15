@@ -21,3 +21,15 @@ class PickClaudeToken(unittest.TestCase):
     def test_keeps_single_token_without_pool(self):
         env = {"CLAUDE_CODE_OAUTH_TOKEN": "x"}
         self.assertEqual(modal_app.pick_claude_token(env, blocked=lambda t: 1 / 0), {"CLAUDE_CODE_OAUTH_TOKEN": "x"})
+
+
+@unittest.skipIf(modal_app is None, "modal not installed")
+class ShareModalSocket(unittest.TestCase):
+    def test_grants_the_sr_group_access_to_the_unix_socket(self):
+        from unittest import mock
+        with mock.patch.object(modal_app.subprocess, "run") as run, mock.patch.object(modal_app.os, "chmod") as chmod:
+            modal_app.share_modal_socket({"MODAL_SERVER_URL": "unix:/run/modal.sock"})
+            run.assert_called_once_with(["chgrp", "sr", "/run/modal.sock"], check=False)
+            chmod.assert_called_once_with("/run/modal.sock", 0o770)
+            modal_app.share_modal_socket({"MODAL_SERVER_URL": "https://api.modal.com"})
+            run.assert_called_once()
