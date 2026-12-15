@@ -87,7 +87,7 @@ def outcomes():
     sync.cron()
 
 
-@app.function(secrets=[secret], schedule=modal.Period(days=7), timeout=1800)
+@app.function(secrets=[secret, store], schedule=modal.Period(days=7), timeout=1800)
 def learn():
     """Weekly: distil stored feedback into learned review rules and update their lifecycle."""
     pick_claude_token(os.environ)
