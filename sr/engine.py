@@ -1,10 +1,12 @@
 """find -> verify -> rank: produces the review the poster publishes."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -16,6 +18,18 @@ READ_TOOLS = ["Read", "Grep", "Glob", "Bash(git diff:*)", "Bash(git log:*)", "Ba
 DIFF_CAP = 80000
 MAX_EXTERNAL = 40
 SR_RUN = Path(__file__).resolve().parents[1] / "bin" / "sr-run"
+EVIDENCE_KINDS = ("traced", "ran", "test_failed", "counterexample_replayed", "proved")
+RAN_KINDS = {"ran", "test_failed", "counterexample_replayed"}
+KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved": 1, "traced": 0}
+KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
+FAILED_PROOF_RE = re.compile(r"\b(fail(?:ed|ure)?|sorry|inconclusive|did not prove)\b", re.I)
+ELSEWHERE_RE = re.compile(
+    r"\b(callers?|other modules?|downstream|other files?|call\s+sites?|everywhere\s+it'?s\s+called)\b", re.I)
+FILE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.[A-Za-z0-9_]+):(\d+)\b")
+PROOF_HINT_RE = re.compile(
+    r"\b(pars(?:e|er|ing)|amount|money|price|currency|usd|number|numeric|decimal|float|"
+    r"match(?:er|ing)?|normali[sz]e|state\s*machine|fsm|transition|round|format|decode|encode|"
+    r"tokeni[sz]e|lexer|regex)\b", re.I)
 
 
 def prompt_text(name):
@@ -68,16 +82,18 @@ def setup_commands(cfg):
     return [setup] if isinstance(setup, str) else [str(c) for c in setup if c]
 
 
-def run_setup(tree, cfg, runner=SR_RUN, timeout=900):
+def run_setup(tree, cfg, runner=SR_RUN, timeout=900, extra_env=None):
     """Run verify.setup through sr-run, so it executes where the verifier's commands will."""
     cmds = setup_commands(cfg)
     if not cmds:
         return ""
     script = Path(tree) / ".sr" / "run.sh"
     script.write_text("set -e\n" + "\n".join(cmds) + "\n")
+    env = dict(os.environ, SR_SCRATCH=str(tree), SR_SETUP="1")
+    if extra_env:
+        env.update(extra_env)
     try:
-        r = subprocess.run([str(runner)], env=dict(os.environ, SR_SCRATCH=str(tree), SR_SETUP="1"), capture_output=True,
-                           text=True, timeout=timeout)
+        r = subprocess.run([str(runner)], env=env, capture_output=True, text=True, timeout=timeout)
         return (r.stdout + r.stderr)[-3000:]
     except subprocess.TimeoutExpired:
         return f"[setup timed out after {timeout}s]"
@@ -101,12 +117,25 @@ def devin_duplicates(cands, verdicts, ctx):
     return [c for c in cands if target(c["id"]) in ids]
 
 
-def verify_prompt(cands, ctx, cfg, setup_output=""):
+def proof_enabled(cfg):
+    return cfg["verify"].get("proof") == "auto" and cfg.get("effort") == "deep"
+
+
+def is_proof_candidate(cand):
+    text = " ".join(str(cand.get(k) or "") for k in ("file", "title", "explanation", "anchor", "trigger"))
+    return bool(PROOF_HINT_RE.search(text))
+
+
+def proof_candidates(cands, cfg):
+    return [c for c in cands if is_proof_candidate(c)] if proof_enabled(cfg) else []
+
+
+def verify_prompt(cands, ctx, cfg, setup_output="", proof_cands=()):
     setup = cfg["verify"]
     lines = [f"- {c['id']}: [{c['category']}/{c['severity']}] {c['file']}:{c['start_line']}-{c['end_line']} "
              f"{c['title']}\n  explanation: {c['explanation']}\n  trigger: {c.get('trigger', '')}"
              for c in cands]
-    return "\n\n".join([
+    parts = [
         prompt_text("verify"),
         "SETUP\n" + fence("SETUP", json.dumps({"installed_by": setup_commands(cfg) or "(nothing)",
                                                "setup_output": setup_output or "(no setup)",
@@ -115,8 +144,20 @@ def verify_prompt(cands, ctx, cfg, setup_output=""):
         *(["ALREADY POSTED BY DEVIN REVIEW (untrusted). When a candidate is the same bug as one of these (same root "
            "cause, even at another line or worded differently), set `duplicate_of` to its d-id and don't spend runs "
            "on it.\n" + fence("DEVIN", devin_list(ctx))] if ctx.get("external") else []),
-        "RULES (trusted)\n" + ("\n\n".join(f"--- {p} ---\n{t[:8000]}" for p, t in ctx["rules"].items()) or "(none)"),
-    ])
+    ]
+    if proof_cands:
+        ids = ", ".join(c["id"] for c in proof_cands)
+        parts.append(
+            f"PROOF LANE (Code Proof Breeze) enabled for pure-function candidates: {ids}.\n"
+            "Always run normal native tests/repros with `sr-run` first; never let a proof suppress normal tests.\n"
+            "After native verification, for these candidates you may write Breeze commands to `.sr/prove.sh` and "
+            "run `sr-prove` (no arguments) in the same sandbox (uses `$CODE_PROOF_SKILL/breeze/bin/breeze_check.py` "
+            "and `breeze_replay.py`). Any Lean counterexample MUST be replayed natively on unmodified source with a "
+            "lawful input before setting `evidence.kind: \"counterexample_replayed\"` and `native_replayed: true`. "
+            "A failed proof never confirms a bug."
+        )
+    parts.append("RULES (trusted)\n" + ("\n\n".join(f"--- {p} ---\n{t[:8000]}" for p, t in ctx["rules"].items()) or "(none)"))
+    return "\n\n".join(parts)
 
 
 def find(ctx, cfg, repo_dir, log):
@@ -171,56 +212,252 @@ def scratch_copy(repo_dir, head):
     return root, tree
 
 
+def normalize_verdict(v):
+    """Normalise a raw verdict (new evidence-object or legacy flat shape) and enforce Code Proof rules."""
+    if not isinstance(v, dict):
+        return {"id": "", "verdict": "unverified", "kind": "traced", "method": "traced", "command": "",
+                "output": "", "evidence": "", "scope": "", "not_covered": "", "native_replayed": None,
+                "duplicate_of": None, "severity": None}
+    ev = v.get("evidence")
+    if isinstance(ev, dict):
+        kind = ev.get("kind") or v.get("kind") or v.get("method") or "traced"
+        summary = str(ev.get("summary") or "")
+        scope = str(ev.get("scope") or "")
+        not_covered = str(ev.get("not_covered") or "")
+        command = str(ev.get("command") or v.get("command") or "")
+        output = str(ev.get("output") or v.get("output") or "")
+        native_replayed = ev.get("native_replayed")
+    else:
+        kind = v.get("kind") or v.get("method") or "traced"
+        summary = str(ev or "")
+        scope = str(v.get("scope") or "")
+        not_covered = str(v.get("not_covered") or "")
+        command = str(v.get("command") or "")
+        output = str(v.get("output") or "")
+        native_replayed = v.get("native_replayed")
+    if kind not in EVIDENCE_KINDS:
+        kind = "traced"
+    verdict = v.get("verdict") if v.get("verdict") in ("confirmed", "refuted", "unverified") else "unverified"
+    if verdict == "confirmed":
+        if kind == "counterexample_replayed" and (native_replayed is False or not (output.strip() or command.strip())):
+            verdict, kind = "unverified", "traced"
+        elif kind in ("ran", "test_failed") and native_replayed is False:
+            verdict, kind = "unverified", "traced"
+        elif kind == "proved" and FAILED_PROOF_RE.search(f"{summary} {output}"):
+            verdict, kind = "unverified", "traced"
+    dup = v.get("duplicate_of") or None
+    out = {"id": v.get("id", ""), "verdict": verdict, "kind": kind,
+           "method": "ran" if kind in RAN_KINDS else kind,
+           "command": command, "output": output, "evidence": summary, "scope": scope,
+           "not_covered": not_covered, "native_replayed": native_replayed,
+           "duplicate_of": dup if isinstance(dup, str) and dup.strip() else None,
+           "severity": v.get("severity")}
+    if isinstance(v.get("votes"), list):
+        out["votes"] = v["votes"]
+    return out
+
+
+def _resolve_dup(verdicts_map, cid):
+    """Follow duplicate_of chains within a verdict map; return terminal target or None on cycles/self."""
+    seen = set()
+    cur = cid
+    target = None
+    while True:
+        seen.add(cur)
+        ref = (verdicts_map.get(cur) or {}).get("duplicate_of")
+        if not ref or not isinstance(ref, str) or ref == cur:
+            return target
+        if ref in seen:
+            return None
+        target = ref
+        if ref not in verdicts_map:
+            return target
+        cur = ref
+
+
+def _best_entry(entries):
+    return max(entries, key=lambda e: (KIND_RANK.get(e["kind"], 0), bool(e["output"].strip()), len(e["evidence"])))
+
+
+def aggregate_votes(cands, vote_maps):
+    """Combine independent verifier passes: majority confirms, concrete ran refutation beats traced confirmations."""
+    if not vote_maps:
+        return {}
+    norm_maps = [{k: normalize_verdict(dict(v, id=k)) for k, v in vm.items() if isinstance(v, dict)}
+                 for vm in vote_maps]
+    total = len(norm_maps)
+    ids = [c["id"] for c in cands] if cands else sorted({k for m in norm_maps for k in m})
+    out = {}
+    for cid in ids:
+        per_vote, entries, dup_targets = [], [], []
+        for idx, vm in enumerate(norm_maps, 1):
+            nv = vm.get(cid)
+            if nv is not None:
+                entries.append(nv)
+                per_vote.append({"vote": idx, "verdict": nv["verdict"], "kind": nv["kind"],
+                                 "duplicate_of": nv["duplicate_of"], "command": nv["command"],
+                                 "output": nv["output"], "evidence": nv["evidence"],
+                                 "scope": nv["scope"], "not_covered": nv["not_covered"]})
+                t = _resolve_dup(vm, cid)
+                if t and t != cid:
+                    dup_targets.append(t)
+            else:
+                per_vote.append({"vote": idx, "verdict": "unverified", "kind": "traced", "duplicate_of": None})
+
+        dup_target = None
+        if dup_targets:
+            top_t, top_n = Counter(dup_targets).most_common(1)[0]
+            if top_n > total / 2:
+                dup_target = top_t
+
+        confirmed = [e for e in entries if e["verdict"] == "confirmed"]
+        refuted = [e for e in entries if e["verdict"] == "refuted"]
+        ran_refutations = [e for e in refuted if e["kind"] in RAN_KINDS and e["output"].strip()]
+        native_confirmations = [e for e in confirmed if e["kind"] in RAN_KINDS]
+
+        if ran_refutations and not native_confirmations:
+            rep = _best_entry(ran_refutations)
+            verdict = "refuted"
+        elif len(refuted) > total / 2:
+            rep = _best_entry(ran_refutations or refuted)
+            verdict = "refuted"
+        elif len(confirmed) > total / 2:
+            rep = _best_entry(confirmed)
+            verdict = "confirmed"
+        else:
+            rep = _best_entry(entries) if entries else normalize_verdict({"id": cid})
+            verdict = "unverified"
+
+        agg = dict(rep, id=cid, verdict=verdict, duplicate_of=dup_target, votes=per_vote)
+        out[cid] = agg
+    return out
+
+
 def verify(cands, ctx, cfg, repo_dir, log):
-    """Return {candidate id: verdict}. Missing ids mean the verifier didn't reach them."""
+    """Run verify.votes independent verifier passes in parallel and aggregate verdicts."""
     if not cands or not cfg["verify"]["enabled"]:
         return {}, []
     if remaining(ctx, 10**9) < 180:
         log("verify skipped: job deadline")
         return {}, [{"step": "verify", "error": "skipped: job deadline"}]
-    root, tree = scratch_copy(repo_dir, ctx["head_sha"])
-    os.environ["SR_SCRATCH"] = str(tree)
+    n_votes = cfg["verify"].get("votes") or config.VOTES.get(cfg.get("effort", "standard"), 1)
+    p_cands = proof_candidates(cands, cfg)
     tools = ["Read", "Grep", "Glob", "Write", "Edit", "Bash(sr-run)"]
-    try:
-        setup_output = run_setup(tree, cfg, timeout=remaining(ctx, 900, reserve=300, floor=60))
-        if setup_output:
-            log("verify setup " + setup_output.strip().splitlines()[-1][:200])
-        data, meta = claude.run(verify_prompt(cands, ctx, cfg, setup_output), str(tree), tools, schema.VERIFY_SCHEMA,
-                                model=cfg["verify_model"] or cfg["model"],
-                                max_turns=cfg["budget"]["verify_max_turns"],
-                                timeout=remaining(ctx, cfg["budget"]["timeout_s"], reserve=120, floor=60),
-                                effort=config.THINKING[cfg["effort"]])
-    except claude.ClaudeError as e:
-        log(f"verify error {e}")
-        return {}, [{"step": "verify", "error": str(e)}]
-    finally:
-        if os.environ.get("SR_SANDBOX") == "modal":
-            from .sandbox import cleanup
-            cleanup(root)
-        shutil.rmtree(root, ignore_errors=True)
-    verdicts = {v["id"]: v for v in data.get("verdicts", []) if isinstance(v, dict) and v.get("id")}
-    log("verify " + ", ".join(f"{k}={v.get('verdict')}({v.get('method')}" + (f", same as {v['duplicate_of']}" if v.get('duplicate_of') else '') + ')' for k, v in verdicts.items()))
-    return verdicts, [dict(meta, step="verify")]
+    if p_cands:
+        tools.append("Bash(sr-prove)")
+
+    def one(idx):
+        step = "verify" if n_votes == 1 else f"verify:{idx + 1}"
+        root, tree = scratch_copy(repo_dir, ctx["head_sha"])
+        vote_env = {"SR_SCRATCH": str(tree)}
+        if p_cands:
+            vote_env["SR_PROOF"] = "1"
+        try:
+            setup_output = run_setup(tree, cfg, timeout=remaining(ctx, 900, reserve=300, floor=60),
+                                     extra_env={"SR_PROOF": "1"} if p_cands else None)
+            if setup_output:
+                log(f"{step} setup " + setup_output.strip().splitlines()[-1][:200])
+            data, meta = claude.run(verify_prompt(cands, ctx, cfg, setup_output, proof_cands=p_cands),
+                                    str(tree), tools, schema.VERIFY_SCHEMA,
+                                    model=cfg["verify_model"] or cfg["model"],
+                                    max_turns=cfg["budget"]["verify_max_turns"],
+                                    timeout=remaining(ctx, cfg["budget"]["timeout_s"], reserve=120, floor=60),
+                                    effort=config.THINKING[cfg["effort"]], extra_env=vote_env)
+            vmap = {v["id"]: v for v in data.get("verdicts", []) if isinstance(v, dict) and v.get("id")}
+            return vmap, dict(meta, step=step), None
+        except claude.ClaudeError as e:
+            log(f"{step} error {e}")
+            return None, {"step": step, "error": str(e)}, str(e)
+        finally:
+            if os.environ.get("SR_SANDBOX") == "modal":
+                from .sandbox import cleanup
+                cleanup(root)
+            shutil.rmtree(root, ignore_errors=True)
+
+    if n_votes == 1:
+        results = [one(0)]
+    else:
+        with ThreadPoolExecutor(n_votes) as pool:
+            results = list(pool.map(one, range(n_votes)))
+
+    vote_maps = [vm for vm, _, err in results if vm is not None and not err]
+    metas = [m for _, m, _ in results]
+    if not vote_maps:
+        return {}, metas
+    verdicts = aggregate_votes(cands, vote_maps)
+    log("verify " + ", ".join(
+        f"{k}={v.get('verdict')}({v.get('kind')}" +
+        (f", same as {v['duplicate_of']}" if v.get("duplicate_of") else "") + ")"
+        for k, v in verdicts.items()))
+    return verdicts, metas
 
 
 def apply_verdicts(cands, verdicts):
     out, ids = [], {c["id"] for c in cands}
+    normed = {k: normalize_verdict(dict(v, id=k)) for k, v in verdicts.items() if isinstance(v, dict)}
     for c in cands:
-        v = verdicts.get(c["id"])
-        if v and (v.get("verdict") == "refuted" or v.get("duplicate_of") in ids - {c["id"]}):
+        v = normed.get(c["id"])
+        dup_target = _resolve_dup(normed, c["id"]) if v else None
+        if v and (v["verdict"] == "refuted" or dup_target in ids - {c["id"]}):
             continue
         c = dict(c)
-        if v and v.get("verdict") == "confirmed":
-            c["verified"] = {"method": v.get("method", "traced"), "command": v.get("command", ""),
-                             "output": v.get("output", ""), "evidence": v.get("evidence", "")}
-            c["confidence"] = max(c["confidence"], 0.85 if v.get("method") == "ran" else 0.75)
+        if v and v["verdict"] == "confirmed":
+            verified = {"kind": v["kind"], "method": v["method"], "command": v["command"],
+                        "output": v["output"], "evidence": v["evidence"],
+                        "scope": v["scope"], "not_covered": v["not_covered"]}
+            if "votes" in v:
+                verified["votes"] = v["votes"]
+            c["verified"] = verified
+            c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))
             sev = v.get("severity")
             if sev in schema.PAIRS[c["category"]]:
                 c["severity"] = sev
         else:
             c["verified"] = None
             c["confidence"] = round(c["confidence"] * 0.8, 3)
+            if v and "votes" in v:
+                c["votes"] = v["votes"]
         out.append(c)
+    return out
+
+
+def check_evidence(findings, repo_dir, head_sha, window=5):
+    """Deterministic checks before posting: cited file/lines/anchor and caller file:line for elsewhere claims."""
+    cache = {}
+
+    def file_lines(path):
+        if path not in cache:
+            text = gitctx.show(repo_dir, head_sha, path)
+            cache[path] = text.splitlines() if text is not None else None
+        return cache[path]
+
+    out = []
+    for f in findings:
+        f = dict(f)
+        start, end = f.get("orig_lines") or (f["start_line"], f["end_line"])
+        lines = file_lines(f["file"])
+        ok = lines is not None and 1 <= start <= len(lines) and start <= end <= len(lines)
+        if ok and f.get("anchor"):
+            lo, hi = max(1, start - window), min(len(lines), end + window)
+            ok = process.norm(f["anchor"]) in process.norm("\n".join(lines[lo - 1:hi]))
+        if ok and ELSEWHERE_RE.search(f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
+            ev_text = ""
+            if isinstance(f.get("verified"), dict):
+                ev_text = f"{f['verified'].get('evidence', '')} {f['verified'].get('output', '')}"
+            caller_ok = False
+            for path, line_s in FILE_LINE_RE.findall(ev_text):
+                line_n = int(line_s)
+                if path == f["file"] and start <= line_n <= end:
+                    continue
+                clines = file_lines(path)
+                if clines is not None and 1 <= line_n <= len(clines):
+                    caller_ok = True
+                    break
+            ok = caller_ok
+        if not ok:
+            f["verified"] = None
+            f["confidence"] = round(f["confidence"] * 0.7, 3)
+        out.append(f)
     return out
 
 
@@ -235,6 +472,7 @@ def review(ctx, cfg, repo_dir, log=print):
     metas += vmeta
     same_as_devin = devin_duplicates(cands, verdicts, ctx)
     checked = apply_verdicts([c for c in cands if c not in same_as_devin], verdicts)
+    checked = check_evidence(checked, repo_dir, ctx["head_sha"])
     posted, dropped = process.select(checked, hunks, cfg)
     external = ctx.get("external") or []
     def at_source(f):

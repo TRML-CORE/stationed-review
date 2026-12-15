@@ -3,15 +3,24 @@
   "required": ["verdicts"],
   "properties": {
     "verdicts": {"type": "array", "items": {
-      "type": "object", "required": ["id", "verdict", "method", "evidence"],
+      "type": "object", "required": ["id", "verdict", "evidence"],
       "properties": {
         "id": {"type": "string"},
         "verdict": {"enum": ["confirmed", "refuted", "unverified"]},
-        "method": {"enum": ["ran", "traced"]},
-        "command": {"type": "string", "description": "what was run, when method is ran"},
+        "evidence": {
+          "type": "object",
+          "required": ["kind", "summary", "scope", "not_covered"],
+          "properties": {
+            "kind": {"enum": ["traced", "ran", "test_failed", "counterexample_replayed", "proved"]},
+            "summary": {"type": "string", "maxLength": 1500, "description": "concise factual evidence; include caller file:line when claiming breakage elsewhere"},
+            "scope": {"type": "string", "maxLength": 500, "description": "what inputs, paths, or model assumptions the check covers"},
+            "not_covered": {"type": "string", "maxLength": 500, "description": "what remained unchecked or out of scope"},
+            "command": {"type": "string", "maxLength": 500, "description": "command run when native execution happened"},
+            "output": {"type": "string", "maxLength": 1500, "description": "short excerpt of what the command printed"},
+            "native_replayed": {"type": "boolean", "description": "true only when a native run on unmodified source with a lawful input showed the claimed behaviour"}
+          }
+        },
         "duplicate_of": {"type": "string", "description": "id of an earlier candidate, or d-id of a Devin Review finding, describing the same bug"},
-        "output": {"type": "string", "maxLength": 1500, "description": "short excerpt of what it printed"},
-        "evidence": {"type": "string", "maxLength": 1500},
         "severity": {"enum": ["severe", "non_severe", "investigate", "informational", "critical", "warning"]}}}}
   }
 }

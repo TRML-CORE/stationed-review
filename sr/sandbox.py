@@ -61,8 +61,9 @@ def main(tree):
         sb = modal.Sandbox.from_id(id_file.read_text().strip())
     else:
         app = modal.App.lookup("stationed-review", create_if_missing=False)
-        from .modal_images import sandbox_image
-        sb = modal.Sandbox.create("sleep", "3600", app=app, image=sandbox_image(), timeout=3600,
+        from .modal_images import proof_sandbox_image, sandbox_image
+        image = proof_sandbox_image() if os.environ.get("SR_PROOF") == "1" else sandbox_image()
+        sb = modal.Sandbox.create("sleep", "3600", app=app, image=image, timeout=3600,
                                   cpu=2.0, memory=4096, workdir="/w")
         id_file.write_text(sb.object_id)
     base_file = tree.parent / "sandbox_base.json"
@@ -77,7 +78,10 @@ def main(tree):
     up.wait()
     if base is None:  # snapshot now too, so a setup run that is cut short still leaves a /base
         sb.exec("bash", "-c", SNAPSHOT, timeout=300).wait()
-    p = sb.exec("bash", "-c", "cd /w && timeout 600 bash .sr/run.sh 2>&1 | tail -c 8000; "
+    script = os.environ.get("SR_SCRIPT", ".sr/run.sh")
+    if script not in (".sr/run.sh", ".sr/prove.sh"):
+        script = ".sr/run.sh"
+    p = sb.exec("bash", "-c", f"cd /w && timeout 600 bash {script} 2>&1 | tail -c 8000; "
                 "echo \"[exit ${PIPESTATUS[0]}]\"", timeout=700)
     sys.stdout.write(p.stdout.read())
     p.wait()

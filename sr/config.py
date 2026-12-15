@@ -12,12 +12,13 @@ DEFAULTS = {
     "model": "opus",
     "verify_model": "",
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
-    "verify": {"enabled": True, "setup": [], "test": ""},
+    "verify": {"enabled": True, "setup": [], "test": "", "votes": None, "proof": "off"},
 }
 TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}
 LENSES = {"quick": ["correctness"], "standard": ["correctness", "integration"],
           "deep": ["correctness", "integration", "security"]}
+VOTES = {"quick": 1, "standard": 2, "deep": 3}
 
 
 def merge(base, extra):
@@ -47,4 +48,9 @@ def load(text):
     cfg["budget"]["verify_max_turns"] = cfg["budget"]["verify_max_turns"] or verify_t
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
+    raw_votes = cfg["verify"].get("votes")
+    if isinstance(raw_votes, bool) or not isinstance(raw_votes, int) or raw_votes < 1:
+        cfg["verify"]["votes"] = VOTES[cfg["effort"]]
+    if cfg["verify"].get("proof") not in ("off", "auto"):
+        cfg["verify"]["proof"] = "off"
     return cfg
