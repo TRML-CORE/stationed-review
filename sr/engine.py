@@ -483,7 +483,7 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
         reproduced = verified and verified.get("kind") in RAN_KINDS and str(verified.get("output") or "").strip()
         if ok and verified and not reproduced and ELSEWHERE_RE.search(
                 f"{f.get('title', '')} {f.get('explanation', '')} {f.get('trigger', '')}"):
-            ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')} {f.get('evidence', '')}"
+            ev_text = f"{verified.get('evidence', '')} {verified.get('output', '')}"  # the verifier's own citation
             caller_ok = False
             for path, line_s in FILE_LINE_RE.findall(ev_text):
                 line_n = int(line_s)
