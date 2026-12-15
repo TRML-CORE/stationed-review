@@ -500,5 +500,14 @@ class SplitRounds(unittest.TestCase):
         self.assertEqual([c["id"] for c, _ in out], ["o/r#1@aaaaaaa", "o/r#1@bbbbbbb", "o/r#1"])
         self.assertEqual([c["head_sha"][0] for c, _ in out], ["a", "b", "c"])
         self.assertEqual([len(k["devin_findings"]) for _, k in out], [1, 1, 0])
+
+    def test_current_head_is_last_round_after_a_rebase(self):
+        from eval import build
+        corpus = {"id": "o/r#1", "head_sha": "c" * 40, "reviewed_commits": ["c" * 40, "a" * 40]}
+        key = {"id": "o/r#1", "devin_findings": [{"commit_oid": "a" * 40}, {"commit_oid": "c" * 40}],
+               "stationed_findings": [{"fp": "x"}], "human_comments": []}
+        out = build.split_rounds(corpus, key)
+        self.assertEqual([c["id"] for c, _ in out], ["o/r#1@aaaaaaa", "o/r#1"])
+        self.assertEqual(out[-1][1]["stationed_findings"], [{"fp": "x"}])
         self.assertEqual(out[-1][1]["stationed_findings"], [{"fp": "x"}])
         self.assertEqual(build.split_rounds(dict(corpus), {"devin_findings": [{"commit_oid": "c" * 40}]})[0][0]["id"], "o/r#1")

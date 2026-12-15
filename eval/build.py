@@ -533,8 +533,8 @@ def split_rounds(corpus, key):
                     key=lambda sha: order.get(sha, len(order)))
     if not rounds or rounds == [corpus["head_sha"]]:
         return [(corpus, key)]
-    if corpus["head_sha"] not in rounds:
-        rounds.append(corpus["head_sha"])
+    # The current head is always the last round, even when a rebase left an obsolete commit later in the order.
+    rounds = [sha for sha in rounds if sha != corpus["head_sha"]] + [corpus["head_sha"]]
     out = []
     for i, sha in enumerate(rounds):
         last = i == len(rounds) - 1
