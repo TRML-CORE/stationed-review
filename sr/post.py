@@ -38,7 +38,7 @@ def finding_body(f, run_id):
         parts.append(f"**Fix:** {clean(f['suggested_fix'], 1200)}")
     marker = {"v": 1, "fp": f["fp"], "cat": f["category"], "sev": f["severity"],
               "tag": f.get("tag") or process.tag(f),
-              "conf": round(f["confidence"], 2), "run": run_id}
+              "conf": round(f.get("confidence") or 0, 2), "run": run_id}
     parts.append(f"<!-- stationed-review {json.dumps(marker)} -->")
     return "\n\n".join(parts)
 
@@ -96,7 +96,7 @@ def summary_body(result, st, meta, sensitive=()):
     if st["mode"] == "shadow" and result["new"]:
         _details_block(lines, result["new"], meta["run_id"], "### New this round (details)")
     elif st["mode"] == "on":
-        summary_only = [f for f in result["new"] if not f.get("inline")]
+        summary_only = [f for f in open_f if not f.get("inline") and f.get("explanation")]
         if summary_only:
             _details_block(lines, summary_only, meta["run_id"], "### Summary-only findings")
     cost = meta.get("cost_usd")
@@ -168,6 +168,8 @@ def publish(gh, pr_number, head_sha, check_id, result, prev_state, sticky_id, cf
                                      "end_line", "title", "anchor", "comment_id",
                                      "introduced_by_pr", "verified", "inline", "in_diff")}
         row["tag"] = f.get("tag") or process.tag(f)
+        if not f.get("inline"):
+            row.update({k: f.get(k) for k in ("explanation", "trigger", "suggested_fix", "confidence")})
         st["findings"].append(row)
     st["runs"].append({"run": run_id, "sha": head_sha, "new": len(result["new"]), "fixed": len(result["fixed"]),
                        "open": len(st["findings"]), "refuted": len(result["refuted"]),
