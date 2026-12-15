@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import re
+from urllib.parse import quote
 
 from . import detectors, devin, process, store
 from .github import GitHub, GitHubError
@@ -146,7 +147,7 @@ def anchor_present(gh, path, ref, anchor, cache):
         return None
     if path not in cache:
         try:
-            data = gh.call("GET", gh.repo_path(f"/contents/{path}?ref={ref}"))
+            data = gh.call("GET", gh.repo_path(f"/contents/{quote(path)}?ref={quote(ref, safe='')}"))
             cache[path] = base64.b64decode(data["content"]).decode(errors="replace") if data.get("content") else None
         except GitHubError as e:
             cache[path] = "" if "-> 404" in str(e) else None
