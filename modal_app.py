@@ -25,6 +25,9 @@ app = modal.App("stationed-review", image=reviewer_image())
 secret = modal.Secret.from_name("stationed-review")
 
 
+BLOCKED_MARKERS = ("oauth_not_allowed", "oauth authentication is currently not allowed", "subscription access")
+
+
 def org_blocks(token: str) -> bool:
     """True when Anthropic refuses this subscription token because its org turned off Claude Code."""
     import urllib.error
@@ -37,7 +40,7 @@ def org_blocks(token: str) -> bool:
         urllib.request.urlopen(req, timeout=20).close()
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace").lower()
-        return e.code == 403 and ("oauth_not_allowed" in body or "subscription access" in body)
+        return e.code == 403 and any(m in body for m in BLOCKED_MARKERS)
     except OSError:
         pass
     return False
