@@ -83,7 +83,7 @@ def select(findings, hunks_by_file, cfg):
         f_tag = tag(f)
         summary_only = placed is None or (f_tag == "Pre-existing" and
                                           (f["severity"] in BLOCKING or f["category"] == "security"))
-        f = dict(f, tag=f_tag, inline=not summary_only, in_diff=not summary_only,
+        f = dict(f, tag=f_tag, inline=not summary_only, in_diff=placed is not None,
                  orig_lines=f.get("orig_lines") or (f["start_line"], f["end_line"]))
         if placed and not summary_only:
             f["start_line"], f["end_line"] = placed
