@@ -101,6 +101,8 @@ def execute(tree, setup, slot, uid=None):
         from .modal_images import sandbox_image
         slot["sb"] = modal.Sandbox.create("sleep", "3600", app=app, image=sandbox_image(), timeout=3600,
                                           cpu=2.0, memory=4096, workdir="/w")
+        if slot.get("on_create"):
+            slot["on_create"](slot["sb"])
     sb, base = slot["sb"], slot.get("base")
     if base is None:
         slot["base"] = manifest(tree, uid)
@@ -126,7 +128,8 @@ def main(tree):
     tree = Path(tree)
     id_file, base_file = tree.parent / "sandbox_id", tree.parent / "sandbox_base.json"
     slot = {"sb": modal.Sandbox.from_id(id_file.read_text().strip()) if id_file.exists() else None,
-            "base": json.loads(base_file.read_text()) if base_file.exists() else None}
+            "base": json.loads(base_file.read_text()) if base_file.exists() else None,
+            "on_create": lambda sb: id_file.write_text(sb.object_id)}  # before setup, which may get killed
     had_base = slot["base"] is not None
     try:
         sys.stdout.write(execute(tree, os.environ.get("SR_SETUP") == "1", slot))
@@ -197,7 +200,8 @@ class Broker:
                     with self.lock:
                         slot = self.slots.setdefault(tree, {"lock": threading.Lock()})
                     with slot["lock"]:
-                        out = self.runner(tree, bool(req.get("setup")), slot, uid=self.uid)
+                        out = ("sr-run: refused (review finished)\n[exit 2]\n" if slot.get("closed")
+                               else self.runner(tree, bool(req.get("setup")), slot, uid=self.uid))
                     conn.sendall(out.encode() if isinstance(out, str) else out)
             except Exception as e:  # noqa: BLE001 - report to the verifier, never crash the broker
                 conn.sendall(f"sr-run: sandbox error {type(e).__name__}\n[exit 2]\n".encode())
@@ -207,11 +211,13 @@ class Broker:
             done = [t for t in self.slots if t == under or t.startswith(under.rstrip("/") + "/")]
             slots = [self.slots.pop(t) for t in done]
         for slot in slots:
-            try:
-                if slot.get("sb") is not None:
-                    slot["sb"].terminate()
-            except Exception:  # noqa: BLE001 - the sandbox times out on its own
-                pass
+            with slot["lock"]:  # wait out a run that is still creating or using the sandbox
+                slot["closed"] = True
+                try:
+                    if slot.get("sb") is not None:
+                        slot["sb"].terminate()
+                except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                    pass
 
     def close(self):
         if self.sock is not None:
