@@ -487,7 +487,8 @@ def run(st, repos=None, model=None, thresholds=None, log=print, run_claude=None,
         since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
         fb = select_all(st, "feedback", {"created_at": f"gte.{since}"}, "repo")
         rl = select_all(st, "rules", {"status": "in.(candidate,active)"}, "repo")
-        repos = sorted({r["repo"] for r in fb + rl if r.get("repo") and r["repo"] != "*"})
+        resolved = select_all(st, "findings", {"resolved_at": f"gte.{since}"}, "repo")  # dismissals at merge
+        repos = sorted({r["repo"] for r in fb + rl + resolved if r.get("repo") and r["repo"] != "*"})
     results = {}
     for repo in repos:
         try:

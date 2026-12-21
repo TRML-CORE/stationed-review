@@ -27,7 +27,8 @@ KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved":
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
 # Matched against the proof checker's output only: the verifier's prose may say "no sorry" or describe the bug as a failure.
 FAILED_PROOF_RE = re.compile(
-    r"declaration uses 'sorry'|\berror:|\bFAIL(?:ED)?\b|\binconclusive\b|did not prove|\[exit [1-9]\d*\]", re.I)
+    r"declaration uses 'sorry'|\berror:|\bFAIL(?:ED)?\b|\binconclusive\b|did not prove", re.I)
+EXIT_RE = re.compile(r"\[exit (\d+)\]")
 ELSEWHERE_RE = re.compile(
     r"(?<!\ba )(?<!\bany )\b(callers?|other modules?|downstream|other files?|call\s+sites?|"
     r"everywhere\s+it'?s\s+called)\b", re.I)  # "a caller passes X" describes input, not code elsewhere
@@ -494,7 +495,8 @@ def normalize_verdict(v):
             verdict, kind = "unverified", "traced"
         elif kind in ("ran", "test_failed") and native_replayed is False:
             verdict, kind = "unverified", "traced"
-        elif kind == "proved" and (not output.strip() or FAILED_PROOF_RE.search(output)):
+        elif kind == "proved" and (not output.strip() or FAILED_PROOF_RE.search(output)
+                                   or EXIT_RE.findall(output)[-1:] not in ([], ["0"])):  # the proof check runs last
             verdict, kind = "unverified", "traced"
     dup = v.get("duplicate_of") or None
     out = {"id": v.get("id", ""), "verdict": verdict, "kind": kind,
