@@ -26,7 +26,8 @@ RAN_KINDS = {"ran", "test_failed", "counterexample_replayed"}
 KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved": 1, "traced": 0}
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
 # Matched against the proof checker's output only: the verifier's prose may say "no sorry" or describe the bug as a failure.
-FAILED_PROOF_RE = re.compile(r"declaration uses 'sorry'|\berror:|\bFAIL(?:ED)?\b|\binconclusive\b|did not prove", re.I)
+FAILED_PROOF_RE = re.compile(
+    r"declaration uses 'sorry'|\berror:|\bFAIL(?:ED)?\b|\binconclusive\b|did not prove|\[exit [1-9]\d*\]", re.I)
 ELSEWHERE_RE = re.compile(
     r"(?<!\ba )(?<!\bany )\b(callers?|other modules?|downstream|other files?|call\s+sites?|"
     r"everywhere\s+it'?s\s+called)\b", re.I)  # "a caller passes X" describes input, not code elsewhere
@@ -690,10 +691,13 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
     """Deterministic checks before posting: cited file/lines/anchor and caller file:line for elsewhere claims."""
     cache = {}
 
-    def file_lines(path):
+    def rel(path):
         # The verifier reads files in its scratch copy, so it may cite /tmp/sr-verify-xxxx/tree/<path>.
         m = re.search(r"/sr-verify-[^/]+/tree/(.+)$", path)
-        path = (m.group(1) if m else path).removeprefix("./")
+        return (m.group(1) if m else path).removeprefix("./")
+
+    def file_lines(path):
+        path = rel(path)
         if path not in cache:
             text = gitctx.show(repo_dir, head_sha, path)
             cache[path] = text.splitlines() if text is not None else None
@@ -717,7 +721,7 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
             caller_ok = False
             for path, line_s in FILE_LINE_RE.findall(ev_text):
                 line_n = int(line_s)
-                if path == f["file"] and start <= line_n <= end:
+                if rel(path) == f["file"] and start <= line_n <= end:
                     continue
                 clines = file_lines(path)
                 if clines is not None and 1 <= line_n <= len(clines):

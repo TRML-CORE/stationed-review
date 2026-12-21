@@ -264,6 +264,9 @@ class EvidenceChecks(unittest.TestCase):
         scratch = cand(**base, verified={"kind": "traced", "method": "traced",
                                          "evidence": "caller at /tmp/sr-verify-ab12/tree/app/caller.py:2"})
         self.assertIsNotNone(engine.check_evidence([scratch], repo, head)[0]["verified"])
+        own_anchor = cand(**base, verified={"kind": "traced", "method": "traced",
+                                            "evidence": "see /tmp/sr-verify-ab12/tree/app/parser.py:2"})
+        self.assertIsNone(engine.check_evidence([own_anchor], repo, head)[0]["verified"])
         singular = cand(**dict(base, title="Breaks the invoice caller", explanation="the caller gets a float"),
                         verified={"kind": "traced", "method": "traced", "evidence": "breaks it"})
         self.assertIsNone(engine.check_evidence([singular], repo, head)[0]["verified"])
@@ -316,6 +319,8 @@ class EvidenceLadderAndPost(unittest.TestCase):
                                                         summary="spec failed for '$1,500,000'; proof complete, no sorry")})
         self.assertEqual(v4["verdict"], "confirmed")
         v5 = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="declaration uses 'sorry'")})
+        exited = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="checking\n[exit 1]\n")})
+        self.assertEqual(exited["verdict"], "unverified")
         self.assertEqual(v5["verdict"], "unverified")
         from sr import claude
         env = claude.child_env({"CODE_PROOF_SKILL": "/srv/cp", "ELAN_HOME": "/srv/elan", "PATH": "/bin"})
