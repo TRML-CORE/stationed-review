@@ -350,7 +350,7 @@ class Fixes(unittest.TestCase):
             r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
-            r = subprocess.run(["git", "-C", d, "grep", "-e", "--output", "-e", "--ext-diff"], env=env,
+            r = subprocess.run(["git", "grep", "-e", "--output", "-e", "--ext-diff"], env=env, cwd=d,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
 
