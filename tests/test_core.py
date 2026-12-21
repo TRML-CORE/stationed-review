@@ -80,6 +80,11 @@ class Process(unittest.TestCase):
             self.assertEqual(sorted(h), ["déjà.py", "my notes.py"])
             self.assertEqual(sorted(gitctx.changed_files(d, "HEAD~1", "HEAD")), ["déjà.py", "my notes.py"])
 
+    def test_config_keeps_defaults_for_wrongly_typed_sections(self):
+        self.assertFalse(config.load("verify: false")["verify"]["enabled"])
+        self.assertEqual(config.load('paths_ignore: "docs/**"')["paths_ignore"], config.DEFAULTS["paths_ignore"])
+        self.assertEqual(config.load("budget: null")["budget"]["timeout_s"], 1500)
+
     def test_hunks(self):
         self.assertEqual(gitctx.hunks(DIFF), {"app/x.py": [(5, 10), (44, 45)]})
 
