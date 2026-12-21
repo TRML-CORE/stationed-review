@@ -460,3 +460,12 @@ class ActiveRulesAndPrompts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepoDiscovery(unittest.TestCase):
+    def test_repo_with_only_a_fresh_dismissal_is_learned(self):
+        st = FakeStore({("GET", "feedback"): [], ("GET", "rules"): [],
+                        ("GET", "findings"): [{"repo": "o/late"}]})
+        with mock.patch.object(learn, "run_repo", return_value={}) as rr:
+            learn.run(st, log=lambda *_: None, now=NOW)
+        self.assertEqual([c.args[1] for c in rr.call_args_list], ["o/late"])
