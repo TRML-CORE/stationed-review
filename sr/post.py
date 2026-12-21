@@ -62,14 +62,14 @@ def summary_body(result, st, meta):
     lines.append(f"### Open findings ({len(open_f)})")
     if open_f:
         for f in open_f:
-            where = f"`{f['file']}:{f['start_line']}`"
+            where = f"`{clean(f['file'], 200)}:{f['start_line']}`"
             tag = " ✅ reproduced" if (f.get("verified") or {}).get("method") == "ran" else ""
             lines.append(f"- {ICON[f['severity']]} {clean(f['title'], 140)} ({where}){tag}")
     else:
         lines.append("None.")
     if result["fixed"]:
         lines.append("### Fixed this round")
-        lines += [f"- ✅ {clean(f['title'], 140)} (`{f['file']}`)" for f in result["fixed"]]
+        lines += [f"- ✅ {clean(f['title'], 140)} (`{clean(f['file'], 200)}`)" for f in result["fixed"]]
     if st["mode"] == "shadow" and result["new"]:
         lines.append("### New this round (details)")
         for f in result["new"]:
