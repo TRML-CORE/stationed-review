@@ -272,6 +272,31 @@ class ContextTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
             self.assertIsNone(context.fetch_linear({"title": "ABC-123 fix"}, config.DEFAULTS, api_key="lin_api_test"))
 
+    def test_linear_skipped_for_forks(self):
+        pr = {"title": "SEC-12: tweak README", "head": {"repo": {"full_name": "evil/fork"}},
+              "base": {"repo": {"full_name": "TRML-CORE/app"}}}
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            self.assertIsNone(context.fetch_linear(pr, config.DEFAULTS, api_key="lin_api_test"))
+            urlopen.assert_not_called()
+
+    def test_rename_out_of_sensitive_path_is_flagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+            g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
+            Path(d, ".github").mkdir(); Path(d, "docs").mkdir()
+            Path(d, ".github/CODEOWNERS").write_text("* @team\n")
+            g("add", "."); g("commit", "-qm", "1")
+            g("mv", ".github/CODEOWNERS", "docs/CODEOWNERS"); g("commit", "-qm", "2")
+            files = gitctx.changed_files(d, "HEAD~1", "HEAD")
+            self.assertEqual(files, [".github/CODEOWNERS", "docs/CODEOWNERS"])
+            self.assertTrue(process.sensitive_files(files, config.DEFAULTS["sensitive_paths"]))
+
+    def test_context_settings_validated(self):
+        cfg = config.load("context_files: docs/architecture.md\ncontext_max_chars: lots\nincidents_max: -2\n")
+        self.assertEqual(cfg["context_files"], ["docs/architecture.md"])
+        self.assertEqual(cfg["context_max_chars"], config.DEFAULTS["context_max_chars"])
+        self.assertEqual(cfg["incidents_max"], config.DEFAULTS["incidents_max"])
+
     def test_find_prompt_places_context_in_trusted_and_untrusted_blocks(self):
         ctx = {
             "base_sha": "a" * 40, "head_sha": "b" * 40, "diff": "", "rules": {}, "prior_open": [],
