@@ -357,6 +357,9 @@ class Fixes(unittest.TestCase):
             r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
+            r = subprocess.run(["git", "grep", "-e", "--output", "-e", "--ext-diff"], env=env, cwd=d,
+                               capture_output=True, text=True)
+            self.assertNotIn("not allowed", r.stderr)
 
     def test_default_ignores_match_root_lock_files(self):
         from sr import config, process
@@ -439,12 +442,19 @@ class ConfigAndPlacement(unittest.TestCase):
         self.assertEqual((cfg["max_nits"], cfg["max_inline"]), (3, 10))
         self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
         self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
+        self.assertEqual(config.load('max_inline: "0"')["max_inline"], 0)
 
     def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
         f = dict(finding(), severity="severe", introduced_by_pr=False)
         posted, _ = process.select([f], {f["file"]: [(f["start_line"], f["end_line"] + 5)]}, config.load(""))
         self.assertTrue(posted[0]["in_diff"])
         self.assertFalse(posted[0]["inline"])
+
+    def test_summary_only_finding_near_a_hunk_is_outside_the_diff(self):
+        f = dict(finding(), severity="severe", introduced_by_pr=False)
+        hunk = (f["end_line"] + 3, f["end_line"] + 6)
+        posted, _ = process.select([f], {f["file"]: [hunk]}, config.load(""))
+        self.assertFalse(posted[0]["in_diff"])
 
 class Scratch(unittest.TestCase):
     def test_pr_symlinked_sr_dir_is_replaced(self):
@@ -465,6 +475,24 @@ class Scratch(unittest.TestCase):
                 self.assertFalse((tree / ".sr").is_symlink())
                 engine.run_setup(tree, config.load("verify: {setup: ['true']}"), runner="/bin/true")
                 self.assertEqual(list(outside.iterdir()), [])
+            finally:
+                shutil.rmtree(root)
+
+    def test_scratch_copy_ignores_current_checkout_attributes(self):
+        import shutil
+        from sr import engine
+        with tempfile.TemporaryDirectory() as d:
+            git = ["git", "-C", d, "-c", "user.email=t@t", "-c", "user.name=t"]
+            subprocess.run(["git", "init", "-q", d], check=True)
+            Path(d, "t.sh").write_text("a\nb\n")
+            subprocess.run(git + ["add", "t.sh"], check=True)
+            subprocess.run(git + ["commit", "-qm", "1"], check=True)
+            Path(d, ".gitattributes").write_text("*.sh text eol=crlf\n")
+            subprocess.run(git + ["add", ".gitattributes"], check=True)
+            subprocess.run(git + ["commit", "-qm", "2"], check=True)
+            root, tree = engine.scratch_copy(d, "HEAD~1")
+            try:
+                self.assertEqual((tree / "t.sh").read_bytes(), b"a\nb\n")
             finally:
                 shutil.rmtree(root)
 
