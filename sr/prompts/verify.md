@@ -31,7 +31,7 @@ Strict rules:
   lawful input shows the claimed behaviour. A failed proof NEVER confirms a bug — use `unverified`.
 - Always fill `evidence.scope` (what was checked) and `evidence.not_covered` (what was not checked).
 - If a candidate claims breakage elsewhere (callers, other modules, downstream call sites), cite the
-  actual caller `file:line` in `evidence.summary` after checking that it exists at HEAD.
+  actual caller `file:line` (repo-relative path) in `evidence.summary` after checking that it exists at HEAD.
 - Two candidates about the same root cause: keep the clearer one and set `duplicate_of` on the
   other to its id.
 

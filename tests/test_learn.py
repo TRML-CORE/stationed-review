@@ -48,12 +48,14 @@ def iso_ago(days=0, hours=0):
 class ConfigDefaults(unittest.TestCase):
     def test_learn_defaults_and_clamping(self):
         cfg = config.load("")
-        self.assertEqual(cfg["learn_model"], "haiku")
+        self.assertNotIn("learn_model", cfg)
         self.assertTrue(cfg["learned_rules"])
         self.assertEqual(cfg["max_learned_rules"], 20)
 
-        cfg2 = config.load("learn_model: sonnet\nlearned_rules: false\nmax_learned_rules: 99\n")
-        self.assertEqual(cfg2["learn_model"], "sonnet")
+        for bad in (".inf", "true", "-1", "lots"):
+            self.assertEqual(config.load(f"max_learned_rules: {bad}")["max_learned_rules"], 20, bad)
+        self.assertEqual(config.load("max_learned_rules: 5")["max_learned_rules"], 5)
+        cfg2 = config.load("learned_rules: false\nmax_learned_rules: 99\n")
         self.assertFalse(cfg2["learned_rules"])
         self.assertEqual(cfg2["max_learned_rules"], 20)
 
@@ -327,6 +329,32 @@ class RunRepoAndBatching(unittest.TestCase):
         summary = learn.run_repo(st, "o/r", log=logs.append, run_claude=boom, now=NOW)
         self.assertEqual(summary["created"], 0)
         self.assertTrue(any("model batch 1 failed" in m for m in logs))
+
+    def test_repo_pass_never_changes_global_rules(self):
+        glob = [{"id": 9, "repo": "*", "text": "Global rule", "status": "candidate", "evidence_for": 2,
+                 "evidence_prs": [1], "feedback_ids": []}]
+        st = FakeStore({
+            ("GET", "feedback"): [{"external_id": f"human:{i}", "repo": "x/pub", "pr": i, "source": "human",
+                                   "kind": "human_comment", "body": "flag X", "created_at": iso_ago(1)}
+                                  for i in (1, 2, 3)],
+            ("GET", "findings"): [],
+            ("GET", "rules"): glob,
+        })
+
+        def fake_claude(prompt, cwd, tools, schema, **kw):
+            return ({"candidates": [], "matches": [{"rule_id": 9, "polarity": "supports",
+                                                    "signal_ids": ["s1", "s2", "s3"]}]}, {})
+
+        summary = learn.run_repo(st, "x/pub", run_claude=fake_claude, gate=lambda r: (True, "ok"),
+                                 log=lambda m: None, now=NOW)
+        self.assertEqual(summary["activated"], [])
+        self.assertEqual(st.table("PATCH", "rules"), [])
+
+    def test_old_findings_join_recent_feedback_on_their_pr(self):
+        st = FakeStore({("GET", "findings"): lambda m, path, b, p: (
+            [{"id": 1, "repo": "o/r", "pr": 5, "fp": "a"}] if "pr=in.%285%29" in path or "pr=in.(5)" in path else [])})
+        rows = learn.recent_findings(st, "o/r", iso_ago(30), [{"pr": 5}])
+        self.assertEqual([r["id"] for r in rows], [1])
 
     def test_cron_skips_without_store(self):
         logs = []

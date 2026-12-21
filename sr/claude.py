@@ -8,7 +8,7 @@ import time
 PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
             "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "SR_SANDBOX",
             "SR_SANDBOX_USER", "SR_SANDBOX_SOCK", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME",
-            "SR_PROOF", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
+            "SR_PROOF", "CODE_PROOF_SKILL", "ELAN_HOME", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
 DENY = ["WebFetch", "WebSearch", "Task", "NotebookEdit", "TodoWrite"]
 AGENT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "agent")
 FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
