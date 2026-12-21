@@ -55,7 +55,7 @@ def main(argv=None):
         learn.cron(repos=a.repo, model=a.model)
         return
     if a.cmd == "job":
-        job = json.load(open(a.file))
+        job = json.load(sys.stdin if a.file == "-" else open(a.file))
         bad = validate(job)
         if bad:
             sys.exit(f"invalid job fields: {', '.join(bad)}")

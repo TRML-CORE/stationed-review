@@ -307,7 +307,12 @@ def find(ctx, cfg, repo_dir, log):
     if plan_meta is not None:
         metas.append(plan_meta)
 
-    finder_models = cfg.get("finder_models") or [cfg["model"]]
+    finder_models, resolved = [], set()
+    for spec in cfg.get("finder_models") or [cfg["model"]]:
+        key = models.resolve(spec, fallback_model=cfg["model"], log=log)
+        if key not in resolved:  # an unavailable Codex falls back to the model already in the list
+            resolved.add(key)
+            finder_models.append(spec)
     tasks = []
     for c in chunks:
         pinfo = planned[c["id"]]
@@ -347,7 +352,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors, overviews, section_titles = [], {}, set()
+    errors, overviews, section_titles, chunk_errors = [], {}, set(), {}
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -356,14 +361,15 @@ def find(ctx, cfg, repo_dir, log):
             if err:
                 failed += 1
                 errors.append(err)
+                chunk_errors.setdefault(cid, []).append(err)
         if not data:
             continue
-        if data["overview"] and cid not in overviews:
+        if cid not in overviews:  # one pass describes each chunk; every lens writing its own areas repeats them
             overviews[cid] = data["overview"]
-        for sec in data["sections"]:  # one per title within a chunk; other chunks' areas are separate changes
-            if (cid, sec.get("title")) not in section_titles:
-                section_titles.add((cid, sec.get("title")))
-                review["sections"].append(sec)
+            for sec in data["sections"]:
+                if (cid, sec.get("title")) not in section_titles:
+                    section_titles.add((cid, sec.get("title")))
+                    review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)
             review["findings"].append(item)
@@ -371,9 +377,13 @@ def find(ctx, cfg, repo_dir, log):
         _merge_prior(review["prior"], data["prior"])
 
     # Each chunk's passes describe only that chunk: join their overviews so the summary covers the whole PR.
-    review["overview"] = "\n\n".join(overviews.values())
+    review["overview"] = "\n\n".join(o for o in overviews.values() if o)
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
+    lost = [cid for cid in chunk_errors if cid not in overviews]
+    if lost:
+        # Publishing would mark the commit reviewed with these files never read; fail so a rerun covers them.
+        raise claude.ClaudeError(f"every finder pass failed for {', '.join(lost)}: " + chunk_errors[lost[0]][0])
     if tasks and not launched:
         # Publishing an empty review would mark the commit reviewed and stop retries.
         raise claude.ClaudeError("every finder pass was skipped: " + results[0][5])
@@ -421,8 +431,12 @@ def scratch_copy(repo_dir, head):
     root = Path(tempfile.mkdtemp(prefix="sr-verify-"))
     tree = root / "tree"
     tree.mkdir()
-    archive = subprocess.run(["git", "-C", repo_dir, "archive", head], capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(tree)], input=archive, check=True)
+    # checkout-index, not git archive: archive drops export-ignore paths (often tests/) and rewrites export-subst.
+    env = dict(os.environ, GIT_INDEX_FILE=str(root / "index"))
+    subprocess.run(["git", "-C", repo_dir, "read-tree", head], env=env, capture_output=True, check=True)
+    subprocess.run(["git", "-C", repo_dir, "checkout-index", "-a", f"--prefix={tree}/"], env=env,
+                   capture_output=True, check=True)
+    (root / "index").unlink()
     sr_dir = tree / ".sr"
     if sr_dir.is_symlink() or sr_dir.is_file():
         sr_dir.unlink()
@@ -521,7 +535,8 @@ def aggregate_votes(cands, vote_maps, total=None):
                                  "duplicate_of": nv["duplicate_of"], "command": nv["command"],
                                  "output": nv["output"], "evidence": nv["evidence"],
                                  "scope": nv["scope"], "not_covered": nv["not_covered"]})
-                t = _resolve_dup(vm, cid)
+                # The direct link, not this pass's chain end: apply_verdicts follows chains on the combined map.
+                t = nv["duplicate_of"]
                 if t and t != cid:
                     dup_targets.append(t)
             else:
@@ -557,6 +572,8 @@ def aggregate_votes(cands, vote_maps, total=None):
 
         agg = dict(rep, id=cid, verdict=verdict, duplicate_of=dup_target, votes=per_vote)
         out[cid] = agg
+    for cid in [c for c, v in out.items() if v["duplicate_of"] and _resolve_dup(out, c) is None]:
+        out[cid]["duplicate_of"] = None  # a cycle: none of them is the original
     return out
 
 
@@ -634,7 +651,8 @@ def apply_verdicts(cands, verdicts):
                         "output": v["output"], "evidence": v["evidence"],
                         "scope": v["scope"], "not_covered": v["not_covered"]}
             if "votes" in v:
-                verified["votes"] = v["votes"]
+                # The chosen vote's evidence is above; per-vote text would crowd findings out of the state.
+                verified["votes"] = [{k: x.get(k) for k in ("vote", "verdict", "kind")} for x in v["votes"]]
             c["verified"] = verified
             c["found_confidence"] = c["confidence"]
             c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))
