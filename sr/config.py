@@ -97,6 +97,9 @@ def load(text):
     if isinstance(cfg["small_pr_lines"], bool) or not isinstance(cfg["small_pr_lines"], int) or cfg["small_pr_lines"] < 0:
         cfg["small_pr_lines"] = DEFAULTS["small_pr_lines"]
     cfg["blind_spot"] = bool(cfg["blind_spot"])
+    from .models import parse_spec
+    if parse_spec(cfg["model"])[0] != "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
+        cfg["model"] = DEFAULTS["model"]
     for k in ("max_nits", "max_inline"):
         v = cfg[k]
         cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
