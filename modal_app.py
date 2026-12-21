@@ -43,7 +43,8 @@ def org_blocks(token: str) -> bool:
             body = e.read().decode(errors="replace").lower()
         except Exception:  # a probe problem must never stop the review from starting
             return False
-        return e.code == 403 and any(m in body for m in BLOCKED_MARKERS)
+        # 429: this subscription hit its usage limit (e.g. the 5-hour window), so another one should run the review.
+        return e.code == 429 or (e.code == 403 and any(m in body for m in BLOCKED_MARKERS))
     except Exception:
         pass
     return False

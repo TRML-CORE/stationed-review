@@ -18,6 +18,14 @@ class PickClaudeToken(unittest.TestCase):
         out = modal_app.pick_claude_token(env, shuffle=lambda pool: pool[::-1], blocked=lambda t: t == "b")
         self.assertEqual(out, {"CLAUDE_CODE_OAUTH_TOKEN": "a"})
 
+    def test_rate_limited_token_counts_as_unusable(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        err = urllib.error.HTTPError("u", 429, "Too Many Requests", {}, io.BytesIO(b'{"error":{"type":"rate_limit_error"}}'))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            self.assertTrue(modal_app.org_blocks("t"))
+
     def test_keeps_single_token_without_pool(self):
         env = {"CLAUDE_CODE_OAUTH_TOKEN": "x"}
         self.assertEqual(modal_app.pick_claude_token(env, blocked=lambda t: 1 / 0), {"CLAUDE_CODE_OAUTH_TOKEN": "x"})
