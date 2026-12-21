@@ -18,7 +18,8 @@ def fingerprint(f):
 
 
 def ignored(path, patterns):
-    return any(fnmatch.fnmatch(path, p) for p in patterns)
+    return any(fnmatch.fnmatch(path, p) or (p.startswith("**/") and fnmatch.fnmatch(path, p[3:]))
+               for p in patterns)
 
 
 def place(f, file_hunks, slack=8):
