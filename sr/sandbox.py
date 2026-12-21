@@ -20,7 +20,7 @@ SOCK = "/run/sr-sandbox.sock"
 
 
 def _read(path, uid=None):
-    """(bytes, mode) of a regular file owned by `uid` when given, else None. Checks the opened file itself,
+    """(bytes, stat) of a regular file owned by `uid` when given, else None. Checks the opened file itself,
     so swapping in a symlink (or a root-only file) after a check can't make root read it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -31,7 +31,7 @@ def _read(path, uid=None):
         os.close(fd)
         return None
     with os.fdopen(fd, "rb") as fh:
-        return fh.read(), st.st_mode
+        return fh.read(), st
 
 
 def _add(tar, path, arcname, uid=None):
@@ -43,9 +43,9 @@ def _add(tar, path, arcname, uid=None):
     got = _read(path, uid)
     if got is None:
         return
-    data, mode = got
+    data, st = got
     info = tarfile.TarInfo(arcname)
-    info.size, info.mode = len(data), stat.S_IMODE(mode)
+    info.size, info.mode, info.mtime = len(data), stat.S_IMODE(st.st_mode), st.st_mtime
     tar.addfile(info, io.BytesIO(data))
 
 
@@ -103,6 +103,9 @@ def execute(tree, setup, slot, uid=None):
                                           cpu=2.0, memory=4096, workdir="/w")
         if slot.get("on_create"):
             slot["on_create"](slot["sb"])
+        if slot.get("closed"):  # cleanup ran while this sandbox was being created
+            slot["sb"].terminate()
+            return "sr-run: refused (review finished)\n[exit 2]\n"
     sb, base = slot["sb"], slot.get("base")
     if base is None:
         slot["base"] = manifest(tree, uid)
@@ -210,14 +213,13 @@ class Broker:
         with self.lock:
             done = [t for t in self.slots if t == under or t.startswith(under.rstrip("/") + "/")]
             slots = [self.slots.pop(t) for t in done]
-        for slot in slots:
-            with slot["lock"]:  # wait out a run that is still creating or using the sandbox
-                slot["closed"] = True
-                try:
-                    if slot.get("sb") is not None:
-                        slot["sb"].terminate()
-                except Exception:  # noqa: BLE001 - the sandbox times out on its own
-                    pass
+        for slot in slots:  # no slot lock: terminating ends a running repro; a run still creating sees closed
+            slot["closed"] = True
+            try:
+                if slot.get("sb") is not None:
+                    slot["sb"].terminate()
+            except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                pass
 
     def close(self):
         if self.sock is not None:
