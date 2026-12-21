@@ -47,6 +47,12 @@ VOTES = {"quick": 1, "standard": 2, "deep": 3}
 PERSPECTIVES = ["correctness", "integration", "security", "data", "concurrency", "api-contract"]
 
 
+def set_effort_votes(cfg):
+    """Votes follow effort unless review.yml set them; call again after changing effort."""
+    cfg["verify"]["votes"] = VOTES[cfg["effort"]]
+    cfg["verify"]["votes_from_effort"] = True
+
+
 def merge(base, extra):
     out = copy.deepcopy(base)
     for k, v in (extra or {}).items():
@@ -108,9 +114,11 @@ def load(text):
         cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
+    if not isinstance(cfg["verify"], dict):  # `verify:` with every child commented out, or `verify: false`
+        cfg["verify"] = dict(copy.deepcopy(DEFAULTS["verify"]), enabled=cfg["verify"] is not False)
     raw_votes = cfg["verify"].get("votes")
     if isinstance(raw_votes, bool) or not isinstance(raw_votes, int) or raw_votes < 1:
-        cfg["verify"]["votes"] = VOTES[cfg["effort"]]
+        set_effort_votes(cfg)
     if cfg["verify"].get("proof") not in ("off", "auto"):
         cfg["verify"]["proof"] = "off"
     return cfg

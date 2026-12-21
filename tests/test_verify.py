@@ -53,6 +53,19 @@ class VerifyConfig(unittest.TestCase):
 
 
 class Votes(unittest.TestCase):
+    def test_empty_or_false_verify_block_loads(self):
+        self.assertTrue(config.load("mode: off\nverify:\n#  votes: 3\n")["verify"]["enabled"])
+        self.assertFalse(config.load("mode: off\nverify: false\n")["verify"]["enabled"])
+
+    def test_replay_effort_override_recomputes_default_votes(self):
+        from sr import __main__ as cli
+        seen = {}
+        with mock.patch.object(cli.gitctx, "show", side_effect=lambda *a: "effort: quick"), \
+                mock.patch.object(cli.engine, "review", side_effect=lambda ctx, cfg, *a, **k: seen.update(cfg) or {}), \
+                mock.patch.object(cli, "build_context", return_value={}), mock.patch("builtins.print"):
+            cli.main(["replay", "/tmp", "--base", "main", "--head", "h", "--effort", "deep"])
+        self.assertEqual(seen.get("verify", {}).get("votes"), 3)
+
     def test_failed_pass_counts_as_unverified_vote(self):
         cs = [cand(id="c1")]
         agg = engine.aggregate_votes(cs, [{"c1": ev("confirmed", "ran", command="pytest", output="FAIL")}], total=2)

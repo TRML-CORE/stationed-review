@@ -65,6 +65,8 @@ def main(argv=None):
     if a.effort:
         cfg["effort"] = a.effort
         cfg["budget"]["max_turns"], cfg["budget"]["verify_max_turns"] = config.TURNS[a.effort]
+        if cfg["verify"].get("votes_from_effort"):
+            config.set_effort_votes(cfg)
     if a.model:
         if models.parse_spec(a.model)[0] == "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
             cfg["model"] = models.parse_spec(a.model)[1] or cfg["model"]
