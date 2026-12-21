@@ -107,8 +107,11 @@ def load(text):
     if parse_spec(cfg["model"])[0] != "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
         cfg["model"] = DEFAULTS["model"]
     for k in ("max_nits", "max_inline"):
-        v = cfg[k]
-        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
+        try:
+            v = -1 if isinstance(cfg[k], bool) else int(cfg[k])  # YAML may quote numbers: max_inline: "0"
+        except (TypeError, ValueError):
+            v = -1
+        cfg[k] = v if v >= 0 else DEFAULTS[k]
     for k in ("paths_ignore", "sensitive_paths"):
         v = [cfg[k]] if isinstance(cfg[k], str) else cfg[k]
         cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])

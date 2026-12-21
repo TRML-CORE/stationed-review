@@ -83,7 +83,10 @@ def select(findings, hunks_by_file, cfg):
         f_tag = tag(f)
         summary_only = placed is None or (f_tag == "Pre-existing" and
                                           (f["severity"] in BLOCKING or f["category"] == "security"))
-        f = dict(f, tag=f_tag, inline=not summary_only, in_diff=placed is not None,
+        # A summary-only finding keeps its own lines, so it is in the diff only if they touch a hunk.
+        in_diff = placed is not None and (not summary_only or any(
+            f["start_line"] <= hi and f["end_line"] >= lo for lo, hi in hunks_by_file.get(f["file"]) or []))
+        f = dict(f, tag=f_tag, inline=not summary_only, in_diff=in_diff,
                  orig_lines=f.get("orig_lines") or (f["start_line"], f["end_line"]))
         if placed and not summary_only:
             f["start_line"], f["end_line"] = placed

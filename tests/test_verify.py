@@ -164,6 +164,19 @@ class Votes(unittest.TestCase):
         ])
         self.assertEqual(split["c2"]["duplicate_of"], "c1")
         self.assertEqual([c["id"] for c in engine.apply_verdicts(cs[:2], split)], ["c1"])
+        # Passes that reach the same original through different links agree on it.
+        cs3 = [cand(id="c1"), cand(id="c2"), cand(id="c3")]
+        via = engine.aggregate_votes(cs3, [
+            {"c1": ev("confirmed"), "c2": ev("confirmed", duplicate_of="c1"), "c3": ev("confirmed", duplicate_of="c2")},
+            {"c1": ev("confirmed"), "c2": ev("confirmed", duplicate_of="c1"), "c3": ev("confirmed", duplicate_of="c1")},
+        ])
+        self.assertEqual(via["c3"]["duplicate_of"], "c1")
+        # An original only one of two passes reached is not a majority.
+        lone = engine.aggregate_votes(cs3, [
+            {"c1": ev("confirmed"), "c2": ev("confirmed"), "c3": ev("confirmed", duplicate_of="c2")},
+            {"c1": ev("confirmed"), "c2": ev("confirmed"), "c3": ev("confirmed", duplicate_of="c1")},
+        ])
+        self.assertIsNone(lone["c3"]["duplicate_of"])
         # Cycle across all votes must not drop candidates
         cyc = engine.aggregate_votes(cs[:2], [
             {"c1": ev("confirmed", duplicate_of="c2"), "c2": ev("confirmed", duplicate_of="c1")},
