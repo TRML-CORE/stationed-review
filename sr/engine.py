@@ -24,7 +24,8 @@ EVIDENCE_KINDS = ("traced", "ran", "test_failed", "counterexample_replayed", "pr
 RAN_KINDS = {"ran", "test_failed", "counterexample_replayed"}
 KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved": 1, "traced": 0}
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
-FAILED_PROOF_RE = re.compile(r"\b(fail(?:ed|ure)?|sorry|inconclusive|did not prove)\b", re.I)
+# Matched against the proof checker's output only: the verifier's prose may say "no sorry" or describe the bug as a failure.
+FAILED_PROOF_RE = re.compile(r"declaration uses 'sorry'|\berror:|\bFAIL(?:ED)?\b|\binconclusive\b|did not prove", re.I)
 ELSEWHERE_RE = re.compile(
     r"(?<!\ba )(?<!\bany )\b(callers?|other modules?|downstream|other files?|call\s+sites?|"
     r"everywhere\s+it'?s\s+called)\b", re.I)  # "a caller passes X" describes input, not code elsewhere
@@ -288,7 +289,7 @@ def normalize_verdict(v):
             verdict, kind = "unverified", "traced"
         elif kind in ("ran", "test_failed") and native_replayed is False:
             verdict, kind = "unverified", "traced"
-        elif kind == "proved" and FAILED_PROOF_RE.search(f"{summary} {output}"):
+        elif kind == "proved" and (not output.strip() or FAILED_PROOF_RE.search(output)):
             verdict, kind = "unverified", "traced"
     dup = v.get("duplicate_of") or None
     out = {"id": v.get("id", ""), "verdict": verdict, "kind": kind,
@@ -422,7 +423,7 @@ def verify(cands, ctx, cfg, repo_dir, log):
                                     effort=config.THINKING[cfg["effort"]], extra_env=vote_env)
             vmap = {v["id"]: v for v in data.get("verdicts", []) if isinstance(v, dict) and v.get("id")}
             return vmap, dict(meta, step=step), None
-        except claude.ClaudeError as e:
+        except (claude.ClaudeError, json.JSONDecodeError) as e:
             log(f"{step} error {e}")
             return None, {"step": step, "error": str(e)}, str(e)
         finally:
@@ -485,6 +486,9 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
     cache = {}
 
     def file_lines(path):
+        # The verifier reads files in its scratch copy, so it may cite /tmp/sr-verify-xxxx/tree/<path>.
+        m = re.search(r"/sr-verify-[^/]+/tree/(.+)$", path)
+        path = (m.group(1) if m else path).removeprefix("./")
         if path not in cache:
             text = gitctx.show(repo_dir, head_sha, path)
             cache[path] = text.splitlines() if text is not None else None
