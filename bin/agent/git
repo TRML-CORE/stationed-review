@@ -9,9 +9,8 @@ BAD = ("--ou", "--op", "--ext")
 
 def refused(args):
     sub = args[0] if args else ""
+    # No stop at "--": it can be an option's value (grep -e -- -O<cmd>), so every argument is checked.
     for a in args[1:]:
-        if a == "--":
-            return None
         if a.startswith(BAD) or (sub == "grep" and a.startswith("-") and not a.startswith("--") and "O" in a):
             return a
     return None
