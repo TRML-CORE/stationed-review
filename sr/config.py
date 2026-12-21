@@ -116,7 +116,12 @@ def load(text):
         if isinstance(v, str) and v.strip().isdigit():  # YAML may quote numbers: max_inline: "0"
             v = int(v)
         cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
-    for k in ("paths_ignore", "sensitive_paths"):
+    for k in ("context_max_files", "context_max_chars", "incidents_days", "incidents_max"):
+        v = cfg[k]
+        if isinstance(v, str) and v.strip().isdigit():
+            v = int(v)
+        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
+    for k in ("paths_ignore", "sensitive_paths", "context_files"):
         v = [cfg[k]] if isinstance(cfg[k], str) else cfg[k]
         cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
