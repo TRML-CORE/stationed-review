@@ -111,6 +111,8 @@ def build_frozen_repo_from_tars(base_tar, head_tar, dest_dir):
 
     _clear_worktree(dest)
     _extract_tar(head_tar, dest)
+    # Rehash every file: tar restores commit mtimes, so a same-size edit with the base's mtime looks unchanged.
+    _git(dest, "read-tree", "--empty")
     _git(dest, "add", "-A")
     _git(dest, "commit", "-q", "--allow-empty", "-m", "head")
     head_commit = _git(dest, "rev-parse", "HEAD").strip()
