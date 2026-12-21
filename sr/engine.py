@@ -352,7 +352,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors, overviews, section_titles, chunk_errors = [], {}, set(), {}
+    errors, overviews, section_titles, chunk_errors, answered = [], {}, set(), {}, set()
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -364,7 +364,9 @@ def find(ctx, cfg, repo_dir, log):
                 chunk_errors.setdefault(cid, []).append(err)
         if not data:
             continue
-        if cid not in overviews:  # one pass describes each chunk; every lens writing its own areas repeats them
+        answered.add(cid)
+        # One pass describes each chunk (every lens writing its own areas repeats them); skip empty descriptions.
+        if cid not in overviews and (data["overview"] or data["sections"]):
             overviews[cid] = data["overview"]
             for sec in data["sections"]:
                 if (cid, sec.get("title")) not in section_titles:
@@ -380,7 +382,7 @@ def find(ctx, cfg, repo_dir, log):
     review["overview"] = "\n\n".join(o for o in overviews.values() if o)
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
-    lost = [cid for cid in chunk_errors if cid not in overviews]
+    lost = [cid for cid in chunk_errors if cid not in answered]
     if lost:
         # Publishing would mark the commit reviewed with these files never read; fail so a rerun covers them.
         raise claude.ClaudeError(f"every finder pass failed for {', '.join(lost)}: " + chunk_errors[lost[0]][0])
