@@ -261,6 +261,9 @@ class EvidenceChecks(unittest.TestCase):
             self.assertLess(bad["confidence"], 0.8)
         self.assertIsNotNone(res[3]["verified"])
         self.assertEqual(res[3]["confidence"], 0.8)
+        scratch = cand(**base, verified={"kind": "traced", "method": "traced",
+                                         "evidence": "caller at /tmp/sr-verify-ab12/tree/app/caller.py:2"})
+        self.assertIsNotNone(engine.check_evidence([scratch], repo, head)[0]["verified"])
         singular = cand(**dict(base, title="Breaks the invoice caller", explanation="the caller gets a float"),
                         verified={"kind": "traced", "method": "traced", "evidence": "breaks it"})
         self.assertIsNone(engine.check_evidence([singular], repo, head)[0]["verified"])
@@ -308,6 +311,15 @@ class EvidenceLadderAndPost(unittest.TestCase):
         # Failed proof never confirms a bug
         v3 = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", summary="Lean proof failed with sorry")})
         self.assertEqual(v3["verdict"], "unverified")
+        # The verifier's prose can say "no sorry" or call the bug a failure; only checker output decides
+        v4 = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="PASS",
+                                                        summary="spec failed for '$1,500,000'; proof complete, no sorry")})
+        self.assertEqual(v4["verdict"], "confirmed")
+        v5 = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="declaration uses 'sorry'")})
+        self.assertEqual(v5["verdict"], "unverified")
+        from sr import claude
+        env = claude.child_env({"CODE_PROOF_SKILL": "/srv/cp", "ELAN_HOME": "/srv/elan", "PATH": "/bin"})
+        self.assertEqual((env["CODE_PROOF_SKILL"], env["ELAN_HOME"]), ("/srv/cp", "/srv/elan"))
 
     def test_verified_line_renders_all_kinds(self):
         self.assertIn("Not reproduced", post.verified_line({"verified": None}))
