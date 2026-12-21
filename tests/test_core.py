@@ -350,6 +350,9 @@ class Fixes(unittest.TestCase):
             r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
+            r = subprocess.run(["git", "-C", d, "grep", "-e", "--output", "-e", "--ext-diff"], env=env,
+                               capture_output=True, text=True)
+            self.assertNotIn("not allowed", r.stderr)
 
     def test_default_ignores_match_root_lock_files(self):
         from sr import config, process
@@ -445,6 +448,24 @@ class Scratch(unittest.TestCase):
                 self.assertFalse((tree / ".sr").is_symlink())
                 engine.run_setup(tree, config.load("verify: {setup: ['true']}"), runner="/bin/true")
                 self.assertEqual(list(outside.iterdir()), [])
+            finally:
+                shutil.rmtree(root)
+
+    def test_scratch_copy_ignores_current_checkout_attributes(self):
+        import shutil
+        from sr import engine
+        with tempfile.TemporaryDirectory() as d:
+            git = ["git", "-C", d, "-c", "user.email=t@t", "-c", "user.name=t"]
+            subprocess.run(["git", "init", "-q", d], check=True)
+            Path(d, "t.sh").write_text("a\nb\n")
+            subprocess.run(git + ["add", "t.sh"], check=True)
+            subprocess.run(git + ["commit", "-qm", "1"], check=True)
+            Path(d, ".gitattributes").write_text("*.sh text eol=crlf\n")
+            subprocess.run(git + ["add", ".gitattributes"], check=True)
+            subprocess.run(git + ["commit", "-qm", "2"], check=True)
+            root, tree = engine.scratch_copy(d, "HEAD~1")
+            try:
+                self.assertEqual((tree / "t.sh").read_bytes(), b"a\nb\n")
             finally:
                 shutil.rmtree(root)
 
