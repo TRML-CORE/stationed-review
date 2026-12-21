@@ -62,13 +62,26 @@ def _pre_merge_base(source_repo, base_sha, head_sha):
 
 def _extract_tar(tar_bytes, dest):
     root = Path(dest).resolve()
+
+    def inside(p):
+        p = Path(os.path.normpath(p))
+        return p == root or root in p.parents
+
+    links = set()
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*") as tf:
         for m in tf.getmembers():
-            target = (root / m.name).resolve()
-            if (root not in target.parents and target != root) or m.isdev() or (
-                (m.issym() or m.islnk()) and (Path(m.linkname).is_absolute() or ".." in Path(m.linkname).parts)
+            name = os.path.normpath(m.name)
+            target = root / name
+            # Links may point anywhere inside the checkout (docs/README.md -> ../README.md), but nothing may be
+            # written through a link, since a link's real target is only known once it exists.
+            through_link = any(str(parent) in links for parent in Path(name).parents)
+            link_target = (target.parent / m.linkname) if m.issym() else (root / m.linkname)
+            if not inside(target) or m.isdev() or through_link or (
+                (m.issym() or m.islnk()) and (Path(m.linkname).is_absolute() or not inside(link_target))
             ):
                 raise RuntimeError(f"unsafe archive member: {m.name[:200]}")
+            if m.issym():
+                links.add(name)
         tf.extractall(dest)
 
 
