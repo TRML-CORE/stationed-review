@@ -152,7 +152,7 @@ class Broker:
 
     def __init__(self, uid, gid, path=SOCK, runner=execute):
         self.uid, self.gid, self.path, self.runner = uid, gid, path, runner
-        self.slots, self.lock, self.sock = {}, threading.Lock(), None
+        self.slots, self.lock, self.sock, self.creating = {}, threading.Lock(), None, []
 
     def start(self):
         if os.path.exists(self.path):
@@ -221,6 +221,8 @@ class Broker:
             slots = [self.slots.pop(t) for t in done]
         for slot in slots:  # no slot lock: terminating ends a running repro; a run still creating sees closed
             slot["closed"] = True
+            if slot.get("sb") is None:
+                self.creating.append(slot)
             try:
                 if slot.get("sb") is not None:
                     slot["sb"].terminate()
@@ -231,6 +233,14 @@ class Broker:
         if self.sock is not None:
             self.sock.close()
         self.cleanup("/")
+        for slot in self.creating:  # a run that was creating its sandbox: let it finish and kill it
+            if slot["lock"].acquire(timeout=120):
+                slot["lock"].release()
+            try:
+                if slot.get("sb") is not None:
+                    slot["sb"].terminate()
+            except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                pass
         if os.path.exists(self.path):
             os.unlink(self.path)
 
