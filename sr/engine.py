@@ -421,8 +421,12 @@ def scratch_copy(repo_dir, head):
     root = Path(tempfile.mkdtemp(prefix="sr-verify-"))
     tree = root / "tree"
     tree.mkdir()
-    archive = subprocess.run(["git", "-C", repo_dir, "archive", head], capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(tree)], input=archive, check=True)
+    # checkout-index, not git archive: archive drops export-ignore paths (often tests/) and rewrites export-subst.
+    env = dict(os.environ, GIT_INDEX_FILE=str(root / "index"))
+    subprocess.run(["git", "-C", repo_dir, "read-tree", head], env=env, capture_output=True, check=True)
+    subprocess.run(["git", "-C", repo_dir, "checkout-index", "-a", f"--prefix={tree}/"], env=env,
+                   capture_output=True, check=True)
+    (root / "index").unlink()
     sr_dir = tree / ".sr"
     if sr_dir.is_symlink() or sr_dir.is_file():
         sr_dir.unlink()
@@ -521,7 +525,8 @@ def aggregate_votes(cands, vote_maps, total=None):
                                  "duplicate_of": nv["duplicate_of"], "command": nv["command"],
                                  "output": nv["output"], "evidence": nv["evidence"],
                                  "scope": nv["scope"], "not_covered": nv["not_covered"]})
-                t = _resolve_dup(vm, cid)
+                # The direct link, not this pass's chain end: apply_verdicts follows chains on the combined map.
+                t = nv["duplicate_of"]
                 if t and t != cid:
                     dup_targets.append(t)
             else:
@@ -553,6 +558,8 @@ def aggregate_votes(cands, vote_maps, total=None):
 
         agg = dict(rep, id=cid, verdict=verdict, duplicate_of=dup_target, votes=per_vote)
         out[cid] = agg
+    for cid in [c for c, v in out.items() if v["duplicate_of"] and _resolve_dup(out, c) is None]:
+        out[cid]["duplicate_of"] = None  # a cycle: none of them is the original
     return out
 
 
@@ -630,7 +637,8 @@ def apply_verdicts(cands, verdicts):
                         "output": v["output"], "evidence": v["evidence"],
                         "scope": v["scope"], "not_covered": v["not_covered"]}
             if "votes" in v:
-                verified["votes"] = v["votes"]
+                # The chosen vote's evidence is above; per-vote text would crowd findings out of the state.
+                verified["votes"] = [{k: x.get(k) for k in ("vote", "verdict", "kind")} for x in v["votes"]]
             c["verified"] = verified
             c["found_confidence"] = c["confidence"]
             c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))

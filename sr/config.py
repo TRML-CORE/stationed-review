@@ -97,6 +97,12 @@ def load(text):
     if isinstance(cfg["small_pr_lines"], bool) or not isinstance(cfg["small_pr_lines"], int) or cfg["small_pr_lines"] < 0:
         cfg["small_pr_lines"] = DEFAULTS["small_pr_lines"]
     cfg["blind_spot"] = bool(cfg["blind_spot"])
+    for k in ("max_nits", "max_inline"):
+        v = cfg[k]
+        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
+    for k in ("paths_ignore", "sensitive_paths"):
+        v = [cfg[k]] if isinstance(cfg[k], str) else cfg[k]
+        cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
     raw_votes = cfg["verify"].get("votes")
