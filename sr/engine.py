@@ -158,8 +158,12 @@ def scratch_copy(repo_dir, head):
     root = Path(tempfile.mkdtemp(prefix="sr-verify-"))
     tree = root / "tree"
     tree.mkdir()
-    archive = subprocess.run(["git", "-C", repo_dir, "archive", head], capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(tree)], input=archive, check=True)
+    # checkout-index, not git archive: archive drops export-ignore paths (often tests/) and rewrites export-subst.
+    env = dict(os.environ, GIT_INDEX_FILE=str(root / "index"))
+    subprocess.run(["git", "-C", repo_dir, "read-tree", head], env=env, capture_output=True, check=True)
+    subprocess.run(["git", "-C", repo_dir, "checkout-index", "-a", f"--prefix={tree}/"], env=env,
+                   capture_output=True, check=True)
+    (root / "index").unlink()
     sr_dir = tree / ".sr"
     if sr_dir.is_symlink() or sr_dir.is_file():
         sr_dir.unlink()
