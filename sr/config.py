@@ -109,8 +109,9 @@ def load(text):
         cfg["small_pr_lines"] = DEFAULTS["small_pr_lines"]
     cfg["blind_spot"] = bool(cfg["blind_spot"])
     from .models import parse_spec
-    if parse_spec(cfg["model"])[0] != "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
-        cfg["model"] = DEFAULTS["model"]
+    prov, name = parse_spec(cfg["model"])
+    # cfg["model"] is the bare Claude fallback name, never a Codex spec or a "claude:" prefixed one
+    cfg["model"] = name if prov == "claude" and name else DEFAULTS["model"]
     for k in ("max_nits", "max_inline"):
         v = cfg[k]
         if isinstance(v, str) and v.strip().isdigit():  # YAML may quote numbers: max_inline: "0"
