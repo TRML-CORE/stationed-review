@@ -358,12 +358,12 @@ def find(ctx, cfg, repo_dir, log):
                 errors.append(err)
         if not data:
             continue
-        if data["overview"] and cid not in overviews:
+        if cid not in overviews:  # one pass describes each chunk; every lens writing its own areas repeats them
             overviews[cid] = data["overview"]
-        for sec in data["sections"]:  # one per title within a chunk; other chunks' areas are separate changes
-            if (cid, sec.get("title")) not in section_titles:
-                section_titles.add((cid, sec.get("title")))
-                review["sections"].append(sec)
+            for sec in data["sections"]:
+                if (cid, sec.get("title")) not in section_titles:
+                    section_titles.add((cid, sec.get("title")))
+                    review["sections"].append(sec)
         for f in data["findings"]:
             item = dict(f, lens=lens)
             review["findings"].append(item)
@@ -371,7 +371,7 @@ def find(ctx, cfg, repo_dir, log):
         _merge_prior(review["prior"], data["prior"])
 
     # Each chunk's passes describe only that chunk: join their overviews so the summary covers the whole PR.
-    review["overview"] = "\n\n".join(overviews.values())
+    review["overview"] = "\n\n".join(o for o in overviews.values() if o)
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
     if tasks and not launched:
