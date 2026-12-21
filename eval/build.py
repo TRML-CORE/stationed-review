@@ -390,11 +390,13 @@ def _changed_old_ranges(repo_dir, base_sha, fix_sha):
     return ranges
 
 
-def szz_introducing_commit(repo_dir, base_sha, fix_sha):
+def szz_introducing_commit(repo_dir, base_sha, fix_sha, fork_point=True):
     """SZZ: git blame old-side lines changed by a fix commit to find the introducing commit."""
     # A merged PR's base is the branch tip, which may be past the fork point: diff and blame from the fork.
-    mb = subprocess.run(["git", "-C", repo_dir, "merge-base", base_sha, fix_sha], capture_output=True, text=True)
-    base_sha = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_sha
+    # An explicit fix_base_sha from the incident file is used as given (fork_point=False).
+    if fork_point:
+        mb = subprocess.run(["git", "-C", repo_dir, "merge-base", base_sha, fix_sha], capture_output=True, text=True)
+        base_sha = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_sha
     ranges = _changed_old_ranges(repo_dir, base_sha, fix_sha)
     counts = {}
     evidence = {}
@@ -461,7 +463,8 @@ def build_incident_case(repo, incident, repo_dir, client=None):
             capture_output=True, text=True, check=True,
         ).stdout.strip()
 
-    intro_sha, locations = szz_introducing_commit(repo_dir, fix_base, fix_sha)
+    intro_sha, locations = szz_introducing_commit(repo_dir, fix_base, fix_sha,
+                                                  fork_point=not incident.get("fix_base_sha"))
     if not intro_sha:
         return None, None
     intro_pr = _associated_pr(client, repo, intro_sha)
