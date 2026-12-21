@@ -109,6 +109,10 @@ def fetch_linear(pr, cfg, api_key=None, endpoint=LINEAR_API):
     key = api_key if api_key is not None else os.environ.get("LINEAR_API_KEY", "")
     if not key:
         return None
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    base_repo = ((pr.get("base") or {}).get("repo") or {}).get("full_name")
+    if head_repo != base_repo:  # a fork's author could name any private issue and have it quoted publicly
+        return None
     branch = (pr.get("head") or {}).get("ref") or pr.get("head_ref") or ""
     ident = extract_issue_id(pr.get("title") or "", branch)
     if not ident:
