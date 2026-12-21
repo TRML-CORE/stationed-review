@@ -21,13 +21,22 @@ def diff(repo, base, head, unified=3):
     return git(repo, "diff", "-M", "-C", f"--unified={unified}", "--no-color", f"{base}...{head}")
 
 
+def diff_path(p):
+    """A path as git prints it in a diff: C-quoted when it has unusual bytes, tab-terminated when it has spaces."""
+    p = p.removesuffix("\t")
+    if len(p) > 1 and p[0] == p[-1] == '"':
+        import codecs
+        p = codecs.escape_decode(p[1:-1].encode())[0].decode("utf-8", "replace")
+    return p
+
+
 def changed_files(repo, base, head):
     out = git(repo, "diff", "--name-status", "-M", f"{base}...{head}")
     files = []
     for line in out.splitlines():
         parts = line.split("\t")
         if parts and parts[-1]:
-            files.append(parts[-1])
+            files.append(diff_path(parts[-1]))
     return files
 
 
@@ -36,7 +45,7 @@ def hunks(diff_text):
     out, path = {}, None
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
-            path = None if line[4:] == "/dev/null" else line[4:].removeprefix("b/")
+            path = None if line[4:] == "/dev/null" else diff_path(line[4:]).removeprefix("b/")
             continue
         m = HUNK.match(line)
         if m and path:

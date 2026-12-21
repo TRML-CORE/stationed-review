@@ -44,7 +44,7 @@ def merge(base, extra):
     for k, v in (extra or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = merge(out[k], v)
-        elif k in out:
+        elif k in out and not (isinstance(out[k], (dict, list)) and not isinstance(v, type(out[k]))):
             out[k] = v
     return out
 
@@ -54,7 +54,10 @@ def load(text):
     if text:
         import yaml
         data = yaml.safe_load(text) or {}
-    cfg = merge(DEFAULTS, data if isinstance(data, dict) else {})
+    data = data if isinstance(data, dict) else {}
+    if isinstance(data.get("verify"), bool):
+        data["verify"] = {"enabled": data["verify"]}
+    cfg = merge(DEFAULTS, data)
     if isinstance(cfg["mode"], bool):
         cfg["mode"] = "on" if cfg["mode"] else "off"
     if cfg["mode"] not in ("on", "shadow", "off"):
