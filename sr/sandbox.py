@@ -103,6 +103,9 @@ def execute(tree, setup, slot, uid=None):
                                           cpu=2.0, memory=4096, workdir="/w")
         if slot.get("on_create"):
             slot["on_create"](slot["sb"])
+        if slot.get("closed"):  # cleanup ran while this sandbox was being created
+            slot["sb"].terminate()
+            return "sr-run: refused (review finished)\n[exit 2]\n"
     sb, base = slot["sb"], slot.get("base")
     if base is None:
         slot["base"] = manifest(tree, uid)
@@ -210,14 +213,13 @@ class Broker:
         with self.lock:
             done = [t for t in self.slots if t == under or t.startswith(under.rstrip("/") + "/")]
             slots = [self.slots.pop(t) for t in done]
-        for slot in slots:
-            with slot["lock"]:  # wait out a run that is still creating or using the sandbox
-                slot["closed"] = True
-                try:
-                    if slot.get("sb") is not None:
-                        slot["sb"].terminate()
-                except Exception:  # noqa: BLE001 - the sandbox times out on its own
-                    pass
+        for slot in slots:  # no slot lock: terminating ends a running repro; a run still creating sees closed
+            slot["closed"] = True
+            try:
+                if slot.get("sb") is not None:
+                    slot["sb"].terminate()
+            except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                pass
 
     def close(self):
         if self.sock is not None:
