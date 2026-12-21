@@ -316,7 +316,10 @@ def score_run(replay_path, keys_path, judge=None, out_json=None, out_md=None):
             failed.append({"case_id": cid, "error": (rec.get("error") or "")[:300]})
             continue
         key = keys_by_id.get(cid, {"id": cid})
-        per_pr.append(score_case(cid, rec, key, judge))
+        try:
+            per_pr.append(score_case(cid, rec, key, judge))
+        except Exception as e:  # noqa: BLE001 - one judge error must not lose the other cases
+            failed.append({"case_id": cid, "error": f"scoring: {type(e).__name__}: {e}"[:300]})
 
     df_num = sum(r["devin_fixed_score"] for r in per_pr)
     df_den = sum(r["devin_fixed_count"] for r in per_pr)
