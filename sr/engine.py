@@ -451,7 +451,8 @@ def apply_verdicts(cands, verdicts):
                         "output": v["output"], "evidence": v["evidence"],
                         "scope": v["scope"], "not_covered": v["not_covered"]}
             if "votes" in v:
-                verified["votes"] = v["votes"]
+                # The chosen vote's evidence is above; per-vote text would crowd findings out of the state.
+                verified["votes"] = [{k: x.get(k) for k in ("vote", "verdict", "kind")} for x in v["votes"]]
             c["verified"] = verified
             c["found_confidence"] = c["confidence"]
             c["confidence"] = max(c["confidence"], KIND_CONF.get(v["kind"], 0.75))

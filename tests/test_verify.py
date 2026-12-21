@@ -126,6 +126,11 @@ class Votes(unittest.TestCase):
         self.assertEqual(agg["c1"]["verdict"], "confirmed")
         self.assertEqual(agg["c1"]["kind"], "ran")
 
+    def test_confirmed_finding_keeps_only_vote_summaries(self):
+        agg = engine.aggregate_votes([cand(id="c1")], [{"c1": ev("confirmed")}, {"c1": ev("confirmed")}])
+        v = engine.apply_verdicts([cand(id="c1")], agg)[0]["verified"]
+        self.assertEqual([set(x) for x in v["votes"]], [{"vote", "verdict", "kind"}] * 2)
+
     def test_duplicate_of_majority_chains_and_cycles(self):
         cs = [cand(id="c1"), cand(id="c2"), cand(id="c3")]
         ctx = {"external": [{"file": "app/parser.py", "start_line": 1, "end_line": 5, "title": "Devin bug"}]}
