@@ -486,10 +486,13 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
     """Deterministic checks before posting: cited file/lines/anchor and caller file:line for elsewhere claims."""
     cache = {}
 
-    def file_lines(path):
+    def rel(path):
         # The verifier reads files in its scratch copy, so it may cite /tmp/sr-verify-xxxx/tree/<path>.
         m = re.search(r"/sr-verify-[^/]+/tree/(.+)$", path)
-        path = (m.group(1) if m else path).removeprefix("./")
+        return (m.group(1) if m else path).removeprefix("./")
+
+    def file_lines(path):
+        path = rel(path)
         if path not in cache:
             text = gitctx.show(repo_dir, head_sha, path)
             cache[path] = text.splitlines() if text is not None else None
@@ -513,7 +516,7 @@ def check_evidence(findings, repo_dir, head_sha, window=5):
             caller_ok = False
             for path, line_s in FILE_LINE_RE.findall(ev_text):
                 line_n = int(line_s)
-                if path == f["file"] and start <= line_n <= end:
+                if rel(path) == f["file"] and start <= line_n <= end:
                     continue
                 clines = file_lines(path)
                 if clines is not None and 1 <= line_n <= len(clines):
