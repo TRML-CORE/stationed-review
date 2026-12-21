@@ -155,7 +155,7 @@ def learn():
     learner.cron()
 
 
-@app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
+@app.function(secrets=[secret], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def replay(bundle: bytes, cfg_overrides: dict | None = None) -> dict:
     """Run one isolated eval replay case from an uploaded bundle (no GitHub token needed)."""
     bundle_path, cfg_path, out_path = "/tmp/replay_bundle.tar.gz", "/tmp/replay_cfg.json", "/tmp/replay_out.json"
@@ -170,12 +170,15 @@ def replay(bundle: bytes, cfg_overrides: dict | None = None) -> dict:
     env.pop("SR_JOB_SECRET", None)
     env.pop("SR_GITHUB_TOKEN", None)
     pick_claude_token(env)
-    share_modal_socket()
-    subprocess.run(
-        ["runuser", "-u", "sr", "--preserve-environment", "--",
-         "python3", "-m", "eval", "replay-bundle", bundle_path, "--cfg", cfg_path, "--out", out_path],
-        cwd="/opt/stationed-review", env=env, check=True,
-    )
+    broker = start_broker(env)
+    try:
+        subprocess.run(
+            ["runuser", "-u", "sr", "--preserve-environment", "--",
+             "python3", "-m", "eval", "replay-bundle", bundle_path, "--cfg", cfg_path, "--out", out_path],
+            cwd="/opt/stationed-review", env=env, check=True,
+        )
+    finally:
+        broker.close()
     with open(out_path) as f:
         return json.load(f)
 
