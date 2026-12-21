@@ -376,6 +376,17 @@ class FinderTopology(unittest.TestCase):
                                     "refuted", "dropped", "devin_dupes", "metas"})
         self.assertTrue(any(m.get("step") == "verify" and m.get("skipped") == "budget" for m in out["metas"]))
 
+    def test_timed_out_finder_passes_count_toward_the_verify_budget(self):
+        diff = make_file_diff("src/a.py", 40)
+        cfg = config.load("budget: {max_cost_usd: 1.0}\n")
+        found = {"overview": "o", "sections": [], "findings": [make_finding()], "prior": []}
+        metas = [{"step": f"s{i}", "timed_out": True} for i in range(4)]
+        with mock.patch.object(engine, "find", return_value=(found, metas)), \
+                mock.patch.object(engine, "verify") as mverify, \
+                mock.patch.object(engine.gitctx, "show", return_value=""):
+            engine.review(make_ctx(diff), cfg, ".", log=lambda *_: None)
+        mverify.assert_not_called()
+
 
 class ConfigAdditions(unittest.TestCase):
     def test_defaults_and_model_backcompat(self):

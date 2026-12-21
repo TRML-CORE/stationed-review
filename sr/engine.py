@@ -750,9 +750,10 @@ def review(ctx, cfg, repo_dir, log=print):
                                                              max_findings=20, max_nits=20))
     _, still, fresh_pre = process.reconcile(ctx["prior_open"], found["prior"], pre, lambda p: True)
     cands = [dict(c, id=f"c{i + 1}") for i, c in enumerate(fresh_pre)]
-    max_cost = cfg.get("budget", {}).get("max_cost_usd")
-    spent = sum((m.get("cost_usd") or 0) for m in metas)
-    if cands and max_cost is not None and spent >= max_cost:
+    spent = Budget(cfg.get("budget", {}).get("max_cost_usd"))  # counts timed-out passes like the finder did
+    for m in metas:
+        spent.add(m)
+    if cands and spent.exceeded():
         log("verify skipped: budget exceeded")
         verdicts, vmeta = {}, [{"step": "verify", "skipped": "budget", "error": "skipped: budget exceeded"}]
     else:
