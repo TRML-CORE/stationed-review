@@ -79,6 +79,8 @@ def load(text):
         cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
+    if not isinstance(cfg["verify"], dict):  # `verify:` with every child commented out, or `verify: false`
+        cfg["verify"] = dict(copy.deepcopy(DEFAULTS["verify"]), enabled=cfg["verify"] is not False)
     raw_votes = cfg["verify"].get("votes")
     if isinstance(raw_votes, bool) or not isinstance(raw_votes, int) or raw_votes < 1:
         cfg["verify"]["votes"] = VOTES[cfg["effort"]]
