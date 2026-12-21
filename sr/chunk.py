@@ -74,7 +74,8 @@ def is_skipped(path, diff_text="", paths_ignore=()):
     if "GIT binary patch" in diff_text or re.search(r"(?m)^Binary files .* differ$", diff_text):
         return True
     # Only a marker the base already had counts: an author can't hide a file by adding "DO NOT EDIT".
-    head = "\n".join(line for line in diff_text.splitlines()[:25] if line.startswith(" "))
+    head = "\n".join(line for line in diff_text.splitlines()[:25]
+                     if line.startswith(" ") or (line.startswith("-") and not line.startswith("--- ")))
     if GENERATED_RE.search(head):
         return True
     return False
