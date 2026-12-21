@@ -31,7 +31,7 @@ def main(argv=None):
     r.add_argument("--out")
     a = p.parse_args(argv)
     if a.cmd == "job":
-        job = json.load(open(a.file))
+        job = json.load(sys.stdin if a.file == "-" else open(a.file))
         bad = validate(job)
         if bad:
             sys.exit(f"invalid job fields: {', '.join(bad)}")

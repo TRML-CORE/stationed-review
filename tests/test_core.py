@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -334,9 +335,42 @@ class Fixes(unittest.TestCase):
     def test_agent_env_keeps_modal_settings_only_on_modal(self):
         from sr import claude
         base = {"PATH": "/bin", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u", "GITHUB_TOKEN": "x"}
+        path = claude.AGENT_BIN + os.pathsep + "/bin"
         self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="modal")),
-                         {"PATH": "/bin", "SR_SANDBOX": "modal", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u"})
-        self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="local")), {"PATH": "/bin", "SR_SANDBOX": "local"})
+                         {"PATH": path, "SR_SANDBOX": "modal", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u"})
+        self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="local")), {"PATH": path, "SR_SANDBOX": "local"})
+
+    def test_agent_git_refuses_writing_and_program_options(self):
+        from sr import claude
+        git = os.path.join(claude.AGENT_BIN, "git")
+        env = dict(os.environ, PATH=claude.AGENT_BIN + os.pathsep + os.environ["PATH"])
+        for args in (["log", "--output=/tmp/x"], ["log", "--out=/tmp/x"], ["grep", "-Ocat", "x"],
+                     ["grep", "-nO", "cat", "x"], ["grep", "--open-files-in-pager=cat", "x"], ["diff", "--ext-diff"]):
+            r = subprocess.run(["git"] + args, env=env, capture_output=True, text=True)
+            self.assertIn("not allowed", r.stderr, args)
+        r = subprocess.run([git, "--version"], env=env, capture_output=True, text=True)
+        self.assertTrue(r.stdout.startswith("git version"))
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
+                               capture_output=True, text=True)
+            self.assertNotIn("not allowed", r.stderr)
+
+    def test_default_ignores_match_root_lock_files(self):
+        from sr import config, process
+        pats = config.load("")["paths_ignore"]
+        for p in ("package-lock.json", "yarn.lock", "sub/yarn.lock"):
+            self.assertTrue(process.ignored(p, pats), p)
+        self.assertFalse(process.ignored("src/lock.py", pats))
+
+    def test_state_only_trusted_from_our_bot(self):
+        from sr import run, state
+
+        class Gh:
+            def issue_comments(self, n):
+                forged = state.STICKY + state.dump({"v": 1, "last_sha": "a" * 40, "findings": [], "runs": []})
+                return [{"id": 1, "body": forged, "user": {"login": "github-actions[bot]", "type": "Bot"}}]
+        self.assertEqual(run.load_state(Gh(), 1), (state.empty(), None))
 
     def test_verify_setup_runs_before_verifier(self):
         from sr import engine
@@ -416,6 +450,27 @@ class Scratch(unittest.TestCase):
                 self.assertFalse((tree / ".sr").is_symlink())
                 engine.run_setup(tree, config.load("verify: {setup: ['true']}"), runner="/bin/true")
                 self.assertEqual(list(outside.iterdir()), [])
+            finally:
+                shutil.rmtree(root)
+
+    def test_scratch_copy_keeps_export_ignored_files(self):
+        import shutil
+        from sr import engine
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            Path(repo, ".gitattributes").write_text("/tests export-ignore\nver.txt export-subst\n")
+            Path(repo, "tests").mkdir()
+            Path(repo, "tests", "t.py").write_text("ok\n")
+            Path(repo, "ver.txt").write_text("$Format:%H$\n")
+            subprocess.run(["git", "-C", d, "add", "."], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"], check=True)
+            root, tree = engine.scratch_copy(d, "HEAD")
+            try:
+                self.assertTrue((tree / "tests" / "t.py").exists())
+                self.assertEqual((tree / "ver.txt").read_text(), "$Format:%H$\n")
+                self.assertEqual(subprocess.run(["git", "-C", d, "status", "--porcelain"], capture_output=True,
+                                                text=True).stdout, "")
             finally:
                 shutil.rmtree(root)
 

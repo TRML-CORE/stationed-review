@@ -14,6 +14,7 @@ from .redact import clean, redact
 
 # The bridge's installation token lasts 1 hour; finish early enough to post with it (see job_deadline).
 JOB_BUDGET_S = 3000
+BOT_LOGIN = os.environ.get("SR_BOT_LOGIN", "trml-bridge[bot]")  # only our own sticky carries trusted state
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REF = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -60,7 +61,7 @@ def _basic(token):
 
 def load_state(gh, number):
     for c in gh.issue_comments(number):
-        if state.STICKY in (c.get("body") or "") and (c.get("user") or {}).get("type") == "Bot":
+        if state.STICKY in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN:
             return state.parse(c["body"]), c["id"]
     return state.empty(), None
 
