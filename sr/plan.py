@@ -70,21 +70,31 @@ def plan_prompt(ctx, chunks):
     ])
 
 
-PATH_RE = re.compile(r"[\w@+.\-/]{1,200}")  # a repo path, never free text the planner was talked into
+PATH_RE = re.compile(r"[\w@+.\-/]{1,200}")
 
 
-def _clean_paths(paths):
+def _is_path(p, repo_dir=None):
+    """A file in the checkout (or path-shaped without one), never free text the planner was talked into."""
+    if not isinstance(p, str) or not p or len(p) > 200 or p.startswith(("/", "..")) or "/../" in p:
+        return False
+    if repo_dir is None:
+        return bool(PATH_RE.fullmatch(p))
+    root = Path(repo_dir).resolve()
+    f = (root / p).resolve()
+    return f.is_file() and root in f.parents
+
+
+def _clean_paths(paths, repo_dir=None):
     out = []
     for p in paths or []:
-        if (isinstance(p, str) and PATH_RE.fullmatch(p) and not p.startswith(("/", "..")) and "/../" not in p
-                and p not in out):
+        if _is_path(p, repo_dir) and p not in out:
             out.append(p)
         if len(out) >= 8:
             break
     return out
 
 
-def check_plan(data, chunks, cfg):
+def check_plan(data, chunks, cfg, repo_dir=None):
     """Normalise planner output, falling back to default lenses for any missing chunk."""
     fallback = default_plan(chunks, cfg)
     if not isinstance(data, dict) or not isinstance(data.get("chunks"), list):
@@ -104,7 +114,7 @@ def check_plan(data, chunks, cfg):
                 persp.append(p)
         if not persp:
             persp = fallback[cid]["perspectives"]
-        out[cid] = {"perspectives": persp, "files_to_read": _clean_paths(entry.get("files_to_read"))}
+        out[cid] = {"perspectives": persp, "files_to_read": _clean_paths(entry.get("files_to_read"), repo_dir)}
     return out
 
 
@@ -130,7 +140,7 @@ def plan(ctx, chunks, cfg, repo_dir, log=print, timeout=180, budget=None):
     meta = dict(meta, step="plan", error=None)
     if budget is not None:
         budget.add(meta)
-    planned = check_plan(data, chunks, cfg)
+    planned = check_plan(data, chunks, cfg, repo_dir)
     summary = ", ".join(f"{cid}:{'+'.join(v['perspectives'])}" for cid, v in planned.items())
     log(f"plan {summary}")
     return planned, meta
