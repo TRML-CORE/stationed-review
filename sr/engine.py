@@ -307,7 +307,12 @@ def find(ctx, cfg, repo_dir, log):
     if plan_meta is not None:
         metas.append(plan_meta)
 
-    finder_models = cfg.get("finder_models") or [cfg["model"]]
+    finder_models, resolved = [], set()
+    for spec in cfg.get("finder_models") or [cfg["model"]]:
+        key = models.resolve(spec, fallback_model=cfg["model"], log=log)
+        if key not in resolved:  # an unavailable Codex falls back to the model already in the list
+            resolved.add(key)
+            finder_models.append(spec)
     tasks = []
     for c in chunks:
         pinfo = planned[c["id"]]
