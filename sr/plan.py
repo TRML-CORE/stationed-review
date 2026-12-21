@@ -1,5 +1,6 @@
 """Size gates and cheap planner pass: choose perspectives and context files per chunk."""
 import json
+import re
 from pathlib import Path
 
 from . import config, models
@@ -69,10 +70,14 @@ def plan_prompt(ctx, chunks):
     ])
 
 
+PATH_RE = re.compile(r"[\w@+.\-/]{1,200}")  # a repo path, never free text the planner was talked into
+
+
 def _clean_paths(paths):
     out = []
     for p in paths or []:
-        if isinstance(p, str) and p and not p.startswith(("/", "..")) and "/../" not in p and p not in out:
+        if (isinstance(p, str) and PATH_RE.fullmatch(p) and not p.startswith(("/", "..")) and "/../" not in p
+                and p not in out):
             out.append(p)
         if len(out) >= 8:
             break
@@ -118,7 +123,10 @@ def plan(ctx, chunks, cfg, repo_dir, log=print, timeout=180, budget=None):
                                 fallback_model=cfg["model"], log=log)
     except (models.ModelError, json.JSONDecodeError) as e:
         log(f"plan error {e}; using default perspectives")
-        return default_plan(chunks, cfg), {"step": "plan", "error": str(e)}
+        meta = dict(getattr(e, "meta", None) or {}, step="plan", error=str(e))
+        if budget is not None:
+            budget.add(meta)
+        return default_plan(chunks, cfg), meta
     meta = dict(meta, step="plan", error=None)
     if budget is not None:
         budget.add(meta)
