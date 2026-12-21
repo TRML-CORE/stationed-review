@@ -35,6 +35,8 @@ def merge(base, extra):
     for k, v in (extra or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = merge(out[k], v)
+        elif k in out and isinstance(out[k], list) and isinstance(v, str):
+            out[k] = [v]
         elif k in out and not (isinstance(out[k], (dict, list)) and not isinstance(v, type(out[k]))):
             out[k] = v
     return out
