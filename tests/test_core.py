@@ -437,12 +437,19 @@ class ConfigAndPlacement(unittest.TestCase):
         self.assertEqual((cfg["max_nits"], cfg["max_inline"]), (3, 10))
         self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
         self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
+        self.assertEqual(config.load('max_inline: "0"')["max_inline"], 0)
 
     def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
         f = dict(finding(), severity="severe", introduced_by_pr=False)
         posted, _ = process.select([f], {f["file"]: [(f["start_line"], f["end_line"] + 5)]}, config.load(""))
         self.assertTrue(posted[0]["in_diff"])
         self.assertFalse(posted[0]["inline"])
+
+    def test_summary_only_finding_near_a_hunk_is_outside_the_diff(self):
+        f = dict(finding(), severity="severe", introduced_by_pr=False)
+        hunk = (f["end_line"] + 3, f["end_line"] + 6)
+        posted, _ = process.select([f], {f["file"]: [hunk]}, config.load(""))
+        self.assertFalse(posted[0]["in_diff"])
 
 class Scratch(unittest.TestCase):
     def test_pr_symlinked_sr_dir_is_replaced(self):
