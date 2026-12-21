@@ -79,9 +79,12 @@ def _is_path(p, repo_dir=None):
         return False
     if repo_dir is None:
         return bool(PATH_RE.fullmatch(p))
-    root = Path(repo_dir).resolve()
-    f = (root / p).resolve()
-    return f.is_file() and root in f.parents
+    try:
+        root = Path(repo_dir).resolve()
+        f = (root / p).resolve()
+        return f.is_file() and root in f.parents
+    except (OSError, ValueError, RuntimeError):  # NUL byte, symlink loop, unreadable
+        return False
 
 
 def _clean_paths(paths, repo_dir=None):

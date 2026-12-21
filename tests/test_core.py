@@ -478,6 +478,32 @@ class SandboxBroker(unittest.TestCase):
                 t.join(2)
             finally:
                 b.close()
+            self.assertTrue(killed)
+
+    def test_close_kills_a_sandbox_still_being_created_after_cleanup(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), []
+
+        class Sb:
+            def terminate(self):
+                killed.append(1)
+
+        def runner(tree, setup, slot, uid=None, **kw):
+            started.set()
+            time.sleep(0.3)
+            slot["sb"] = Sb()  # no closed check: close() must still reach it
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+            t.start()
+            started.wait(2)
+            sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+            b.close()
+            t.join(2)
             self.assertEqual(killed, [1])
 
     def test_cleanup_does_not_wait_for_a_running_repro(self):
