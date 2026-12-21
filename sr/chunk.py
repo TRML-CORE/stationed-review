@@ -3,7 +3,7 @@ import fnmatch
 import re
 from pathlib import PurePosixPath
 
-from . import process
+from . import gitctx, process
 
 SKIP_DIRS = {"vendor", "third_party", "node_modules", "dist", "build", ".next", "generated", "__generated__"}
 SKIP_GLOBS = ("*.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "go.sum", "Cargo.lock",
@@ -21,15 +21,15 @@ def _extract_path(block):
     for line in block.splitlines()[:10]:
         if line.startswith("diff --git "):
             parts = line.split()
-            if len(parts) >= 4:
+            if len(parts) >= 4 and not line.endswith('"'):
                 a_path = parts[2].removeprefix("a/")
                 b_path = parts[3].removeprefix("b/")
         elif line.startswith("--- "):
-            p = line[4:].strip()
+            p = gitctx.diff_path(line[4:])
             if p != "/dev/null":
                 a_path = p.removeprefix("a/")
         elif line.startswith("+++ "):
-            p = line[4:].strip()
+            p = gitctx.diff_path(line[4:])
             if p != "/dev/null":
                 b_path = p.removeprefix("b/")
     return b_path or a_path or ""
@@ -71,7 +71,9 @@ def is_skipped(path, diff_text="", paths_ignore=()):
     name = p.name
     if any(fnmatch.fnmatch(name, g) or fnmatch.fnmatch(path, g) for g in SKIP_GLOBS):
         return True
-    if "GIT binary patch" in diff_text or re.search(r"(?m)^Binary files .* differ$", diff_text):
+    # Only git's own header lines (before the first hunk) mark a binary; added text can't.
+    header = diff_text.split("\n@@", 1)[0]
+    if re.search(r"(?m)^(GIT binary patch|Binary files .* differ)$", header):
         return True
     # Only a marker the base already had counts: an author can't hide a file by adding "DO NOT EDIT".
     head = "\n".join(line for line in diff_text.splitlines()[:25]
