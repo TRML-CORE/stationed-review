@@ -19,10 +19,34 @@ SKIP = {".git", "node_modules", ".venv", "__pycache__"}
 SOCK = "/run/sr-sandbox.sock"
 
 
-def _regular(path, uid=None):
-    """A regular file (never a symlink's target) owned by `uid` when given."""
-    st = os.lstat(path)
-    return stat.S_ISREG(st.st_mode) and (uid is None or st.st_uid == uid)
+def _read(path, uid=None):
+    """(bytes, mode) of a regular file owned by `uid` when given, else None. Checks the opened file itself,
+    so swapping in a symlink (or a root-only file) after a check can't make root read it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or (uid is not None and st.st_uid != uid):
+        os.close(fd)
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read(), st.st_mode
+
+
+def _add(tar, path, arcname, uid=None):
+    if os.path.islink(path):
+        info = tarfile.TarInfo(arcname)
+        info.type, info.linkname = tarfile.SYMTYPE, os.readlink(path)
+        tar.addfile(info)
+        return
+    got = _read(path, uid)
+    if got is None:
+        return
+    data, mode = got
+    info = tarfile.TarInfo(arcname)
+    info.size, info.mode = len(data), stat.S_IMODE(mode)
+    tar.addfile(info, io.BytesIO(data))
 
 
 def manifest(tree, uid=None):
@@ -34,8 +58,8 @@ def manifest(tree, uid=None):
             continue
         if path.is_symlink():
             out[str(rel)] = "link:" + os.readlink(path)
-        elif _regular(path, uid):
-            out[str(rel)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        elif (got := _read(path, uid)) is not None:
+            out[str(rel)] = hashlib.sha256(got[0]).hexdigest()
     return out
 
 
@@ -47,10 +71,10 @@ def tar_tree(tree, base=None, uid=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for rel in changed:
-            tar.add(tree / rel, arcname=rel, recursive=False)
+            _add(tar, tree / rel, rel, uid)
         for path in (tree / ".sr").rglob("*"):
-            if path.name != ".deleted" and _regular(path, uid):
-                tar.add(path, arcname=str(path.relative_to(tree)), recursive=False)
+            if path.name != ".deleted" and not path.is_symlink():
+                _add(tar, path, str(path.relative_to(tree)), uid)
         data = "\0".join(deleted).encode()
         info = tarfile.TarInfo(".sr/.deleted")
         info.size = len(data)
@@ -78,6 +102,8 @@ def execute(tree, setup, slot, uid=None, proof=False, script=".sr/run.sh"):
         image = proof_sandbox_image() if proof else sandbox_image()
         slot["sb"] = modal.Sandbox.create("sleep", "3600", app=app, image=image, timeout=3600,
                                           cpu=2.0, memory=4096, workdir="/w")
+        if slot.get("on_create"):
+            slot["on_create"](slot["sb"])
     sb, base = slot["sb"], slot.get("base")
     if base is None:
         slot["base"] = manifest(tree, uid)
@@ -105,7 +131,8 @@ def main(tree):
     tree = Path(tree)
     id_file, base_file = tree.parent / "sandbox_id", tree.parent / "sandbox_base.json"
     slot = {"sb": modal.Sandbox.from_id(id_file.read_text().strip()) if id_file.exists() else None,
-            "base": json.loads(base_file.read_text()) if base_file.exists() else None}
+            "base": json.loads(base_file.read_text()) if base_file.exists() else None,
+            "on_create": lambda sb: id_file.write_text(sb.object_id)}  # before setup, which may get killed
     had_base = slot["base"] is not None
     try:
         sys.stdout.write(execute(tree, os.environ.get("SR_SETUP") == "1", slot, proof=os.environ.get("SR_PROOF") == "1",
@@ -177,8 +204,10 @@ class Broker:
                     with self.lock:
                         slot = self.slots.setdefault(tree, {"lock": threading.Lock()})
                     with slot["lock"]:
-                        out = self.runner(tree, bool(req.get("setup")), slot, uid=self.uid,
-                                          proof=bool(req.get("proof")), script=str(req.get("script") or ".sr/run.sh"))
+                        out = ("sr-run: refused (review finished)\n[exit 2]\n" if slot.get("closed")
+                               else self.runner(tree, bool(req.get("setup")), slot, uid=self.uid,
+                                                proof=bool(req.get("proof")),
+                                                script=str(req.get("script") or ".sr/run.sh")))
                     conn.sendall(out.encode() if isinstance(out, str) else out)
             except Exception as e:  # noqa: BLE001 - report to the verifier, never crash the broker
                 conn.sendall(f"sr-run: sandbox error {type(e).__name__}\n[exit 2]\n".encode())
@@ -188,11 +217,13 @@ class Broker:
             done = [t for t in self.slots if t == under or t.startswith(under.rstrip("/") + "/")]
             slots = [self.slots.pop(t) for t in done]
         for slot in slots:
-            try:
-                if slot.get("sb") is not None:
-                    slot["sb"].terminate()
-            except Exception:  # noqa: BLE001 - the sandbox times out on its own
-                pass
+            with slot["lock"]:  # wait out a run that is still creating or using the sandbox
+                slot["closed"] = True
+                try:
+                    if slot.get("sb") is not None:
+                        slot["sb"].terminate()
+                except Exception:  # noqa: BLE001 - the sandbox times out on its own
+                    pass
 
     def close(self):
         if self.sock is not None:

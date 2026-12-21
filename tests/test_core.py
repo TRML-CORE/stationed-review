@@ -1,3 +1,5 @@
+import os
+import time
 import base64
 import json
 import subprocess
@@ -253,8 +255,6 @@ class Rules(unittest.TestCase):
             self.assertEqual(gitctx.rules(d, "main"), {"REVIEW.md": "base rule\n"})
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Verdicts(unittest.TestCase):
@@ -450,6 +450,34 @@ class SandboxBroker(unittest.TestCase):
                 other.close()
             self.assertEqual(len(calls), 1)
 
+    def test_cleanup_during_sandbox_creation_still_terminates_it(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), []
+
+        class Sb:
+            def terminate(self):
+                killed.append(1)
+
+        def runner(tree, setup, slot, uid=None, **kw):
+            started.set()
+            time.sleep(0.2)
+            slot["sb"] = Sb()
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+                t.start()
+                started.wait(2)
+                sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+                t.join(2)
+            finally:
+                b.close()
+            self.assertEqual(killed, [1])
+
     def test_upload_never_follows_symlinks(self):
         import io as _io
         import tarfile as _tf
@@ -476,6 +504,21 @@ class SandboxUpload(unittest.TestCase):
             (Path(d) / ".sr" / "fixtures" / "a.json").write_text("{}")
             names = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz").getnames()
             self.assertIn(".sr/fixtures/a.json", names)
+
+    def test_symlinks_upload_as_links_never_their_targets(self):
+        import io as _io
+        import tarfile as _tf
+        from sr.sandbox import tar_tree
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            Path(out, "secret").write_text("root only")
+            (Path(d) / ".sr").mkdir()
+            (Path(d) / ".sr" / "run.sh").write_text("true\n")
+            os.symlink(Path(out, "secret"), Path(d, "leak"))
+            os.symlink(Path(out, "secret"), Path(d, ".sr", "leak"))
+            tar = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz")
+            self.assertTrue(tar.getmember("leak").issym())
+            self.assertNotIn(".sr/leak", tar.getnames())
+            self.assertNotIn(b"root only", b"".join(tar.extractfile(m).read() for m in tar if m.isfile()))
 
     def test_runs_start_from_setup_state_plus_verifier_edits(self):
         from sr.sandbox import FIRST, RESTORE, SNAPSHOT, manifest, tar_tree
@@ -575,3 +618,7 @@ class DevinSameBug(unittest.TestCase):
         ctx = {"rules": {}, "external": [{"file": "a.ts", "start_line": 76, "end_line": 82, "title": "Import overwrites"}]}
         self.assertIn("d1: a.ts:76-82 Import overwrites", engine.verify_prompt([cand], ctx, cfg))
         self.assertNotIn("DEVIN", engine.verify_prompt([cand], {"rules": {}}, cfg))
+
+
+if __name__ == "__main__":
+    unittest.main()

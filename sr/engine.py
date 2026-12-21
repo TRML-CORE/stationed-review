@@ -26,7 +26,8 @@ KIND_RANK = {"counterexample_replayed": 4, "test_failed": 3, "ran": 2, "proved":
 KIND_CONF = {"counterexample_replayed": 0.9, "test_failed": 0.85, "ran": 0.85, "proved": 0.8, "traced": 0.75}
 FAILED_PROOF_RE = re.compile(r"\b(fail(?:ed|ure)?|sorry|inconclusive|did not prove)\b", re.I)
 ELSEWHERE_RE = re.compile(
-    r"\b(callers?|other modules?|downstream|other files?|call\s+sites?|everywhere\s+it'?s\s+called)\b", re.I)
+    r"(?<!\ba )(?<!\bany )\b(callers?|other modules?|downstream|other files?|call\s+sites?|"
+    r"everywhere\s+it'?s\s+called)\b", re.I)  # "a caller passes X" describes input, not code elsewhere
 FILE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_./-]+\.[A-Za-z0-9_]+):(\d+)\b")
 PROOF_HINT_RE = re.compile(
     r"\b(pars(?:e|er|ing)|amount|money|price|currency|usd|number|numeric|decimal|float|"
