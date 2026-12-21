@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from sr import config, engine, gitctx, run as sr_run
+from sr import config, engine, gitctx, models, run as sr_run
 from .build import read_jsonl, write_jsonl
 from .config import load_config, resolve_token
 
@@ -139,6 +139,7 @@ def unpack_bundle(bundle_bytes, dest_dir):
 
 
 def _apply_overrides(cfg, overrides):
+    fallback = cfg["model"]
     cfg = config.merge(cfg, overrides or {})
     if overrides and overrides.get("effort"):
         find_t, verify_t = config.TURNS[cfg["effort"]]
@@ -150,6 +151,8 @@ def _apply_overrides(cfg, overrides):
             cfg["verify"]["votes"] = config.VOTES[cfg["effort"]]
     if overrides and overrides.get("model") and not overrides.get("finder_models"):
         cfg["finder_models"] = [cfg["model"]]
+    if models.parse_spec(cfg["model"])[0] != "claude":  # cfg["model"] is the Claude fallback, never a Codex spec
+        cfg["model"] = fallback if models.parse_spec(fallback)[0] == "claude" else config.DEFAULTS["model"]
     return cfg
 
 
