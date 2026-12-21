@@ -97,7 +97,9 @@ def job_deadline(job, started):
 
 def run_job(job, log=print, gh=None, st=None):
     """Run one job and record it in the store (when configured), whatever the exit path."""
-    rec = {"started": time.time(), "run_id": uuid.uuid4().hex[:12]}
+    run_id = job.get("run_id")
+    rec = {"started": time.time(),
+           "run_id": run_id if isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{12}", run_id) else uuid.uuid4().hex[:12]}
     status = "failed"
     try:
         status = _run_job(job, log, gh, rec)

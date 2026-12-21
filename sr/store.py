@@ -164,11 +164,11 @@ def record_job(st, job, status, rec):
         return
     if status != "posted" and not rec.get("published"):
         # A superseded or failed review published nothing: keep only Devin's findings.
-        st.safe("devin findings", st.insert, "devin_findings", devin_rows(rec.get("external"), repo, pr, sha), "comment_id")
+        st.safe("devin findings", st.insert, "devin_findings", devin_rows(rec.get("external"), repo, pr, sha), "repo,pr,comment_id")
         return
     review_id = rows[0]["id"]
     st.safe("findings", st.insert, "findings", finding_rows(result, repo, pr, sha, review_id), "repo,pr,fp")
     for f in result.get("fixed") or []:
         st.safe("fixed", st.update, "findings", {"repo": repo, "pr": pr, "fp": f.get("fp")},
                 {"state": "fixed", "resolved_at": now_iso(), "updated_at": now_iso()})
-    st.safe("devin findings", st.insert, "devin_findings", devin_rows(rec.get("external"), repo, pr, sha), "comment_id")
+    st.safe("devin findings", st.insert, "devin_findings", devin_rows(rec.get("external"), repo, pr, sha), "repo,pr,comment_id")
