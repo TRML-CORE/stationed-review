@@ -1,6 +1,7 @@
 """find -> verify -> rank: produces the review the poster publishes."""
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -23,8 +24,10 @@ def prompt_text(name):
 
 
 def fence(label, text):
+    """A random tag per block, so untrusted text can't close the fence and forge trusted sections."""
     text = str(text or "")
-    return f"<<<{label}\n{text}\n{label}>>>"
+    tag = f"{label}-{secrets.token_hex(8)}"
+    return f"<<<{tag}\n{text}\n{tag}>>>"
 
 
 def find_prompt(lens, ctx):
