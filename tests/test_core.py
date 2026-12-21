@@ -352,11 +352,15 @@ class Fixes(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("git version"))
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
-            r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
+            r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "a.py"], env=env,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
+            r = subprocess.run(["git", "-C", d, "log", "--", "--output=x"], env=env, capture_output=True, text=True)
+            self.assertIn("not allowed", r.stderr)
             # -e may be another option's value (grep -f -e -Ocat), so the argument after it is checked too.
             r = subprocess.run(["git", "grep", "-f", "-e", "-Ocat"], env=env, cwd=d, capture_output=True, text=True)
+            self.assertIn("not allowed", r.stderr)
+            r = subprocess.run(["git", "grep", "-e", "--", "-Ocat"], env=env, cwd=d, capture_output=True, text=True)
             self.assertIn("not allowed", r.stderr)
 
     def test_default_ignores_match_root_lock_files(self):
