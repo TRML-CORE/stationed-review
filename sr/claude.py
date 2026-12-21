@@ -44,12 +44,12 @@ def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, ef
     try:
         r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        raise ClaudeError(f"timed out after {timeout}s") from e
+        raise ClaudeError(f"timed out after {timeout}s", {"duration_ms": int(timeout * 1000), "timed_out": True}) from e
     meta = {"duration_ms": int((time.time() - started) * 1000)}
     try:
         out = json.loads(r.stdout)
     except json.JSONDecodeError:
-        raise ClaudeError(f"exit {r.returncode}: {(r.stderr or r.stdout).strip()[-400:]}")
+        raise ClaudeError(f"exit {r.returncode}: {(r.stderr or r.stdout).strip()[-400:]}", meta)
     meta.update(cost_usd=out.get("total_cost_usd"), turns=out.get("num_turns"), model=model)
     if out.get("is_error"):
         raise ClaudeError(str(out.get("result") or out.get("subtype"))[:400], meta)
@@ -58,5 +58,5 @@ def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, ef
         m = FENCE.search(str(out.get("result", "")))
         data = json.loads(m.group(1)) if m else None
     if not isinstance(data, dict):
-        raise ClaudeError("no structured output")
+        raise ClaudeError("no structured output", meta)
     return data, meta

@@ -42,6 +42,9 @@ WORD_RE = re.compile(r"[a-z0-9_]{3,}")
 FIND_SHARE = 0.7
 
 
+TIMEOUT_SHARE = 0.25
+
+
 class Budget:
     """Thread-safe cost tracker that stops launching new passes once max_cost_usd is reached."""
 
@@ -57,6 +60,8 @@ class Budget:
 
     def add(self, meta):
         cost = (meta or {}).get("cost_usd")
+        if cost is None and (meta or {}).get("timed_out") and self.max_cost_usd:
+            cost = self.max_cost_usd * TIMEOUT_SHARE  # a timed-out pass reports no cost but was likely expensive
         if isinstance(cost, (int, float)) and cost > 0:
             with self._lock:
                 self._spent += float(cost)
@@ -401,6 +406,8 @@ def find(ctx, cfg, repo_dir, log):
             step = f"blind_spot:{c['id']}"
             if budget.exceeded(FIND_SHARE):
                 return step, None, {"skipped": "budget"}, "skipped: budget exceeded"
+            if remaining(ctx, 120, reserve=900) < 120:
+                return step, None, {"skipped": "deadline"}, "skipped: job deadline"
             try:
                 data, meta = models.run(
                     blind_spot_prompt(ctx, c, by_chunk[c["id"]], planned[c["id"]]["files_to_read"]),
