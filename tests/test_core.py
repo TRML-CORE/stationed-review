@@ -66,6 +66,20 @@ class Process(unittest.TestCase):
         self.assertEqual(out.count(tag + ">>>"), 1)
         self.assertTrue(out.endswith(tag + ">>>"))
 
+    def test_hunks_and_changed_files_unquote_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+            g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
+            for n in ("my notes.py", "déjà.py"):
+                Path(d, n).write_text("a\nb\n")
+            g("add", "."); g("commit", "-qm", "1")
+            for n in ("my notes.py", "déjà.py"):
+                Path(d, n).write_text("a\nB\n")
+            g("commit", "-qam", "2")
+            h = gitctx.hunks(gitctx.diff(d, "HEAD~1", "HEAD"))
+            self.assertEqual(sorted(h), ["déjà.py", "my notes.py"])
+            self.assertEqual(sorted(gitctx.changed_files(d, "HEAD~1", "HEAD")), ["déjà.py", "my notes.py"])
+
     def test_hunks(self):
         self.assertEqual(gitctx.hunks(DIFF), {"app/x.py": [(5, 10), (44, 45)]})
 
