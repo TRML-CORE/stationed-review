@@ -392,6 +392,9 @@ def _changed_old_ranges(repo_dir, base_sha, fix_sha):
 
 def szz_introducing_commit(repo_dir, base_sha, fix_sha):
     """SZZ: git blame old-side lines changed by a fix commit to find the introducing commit."""
+    # A merged PR's base is the branch tip, which may be past the fork point: diff and blame from the fork.
+    mb = subprocess.run(["git", "-C", repo_dir, "merge-base", base_sha, fix_sha], capture_output=True, text=True)
+    base_sha = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_sha
     ranges = _changed_old_ranges(repo_dir, base_sha, fix_sha)
     counts = {}
     evidence = {}
