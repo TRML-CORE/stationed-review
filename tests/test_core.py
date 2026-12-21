@@ -431,6 +431,19 @@ class Fixes(unittest.TestCase):
         self.assertEqual(out["new"], [])
 
 
+class ConfigAndPlacement(unittest.TestCase):
+    def test_bad_limits_and_string_paths_fall_back(self):
+        cfg = config.load("max_nits: lots\nmax_inline: -1\nsensitive_paths: 'secrets/**'\npaths_ignore: 3\n")
+        self.assertEqual((cfg["max_nits"], cfg["max_inline"]), (3, 10))
+        self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
+        self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
+
+    def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
+        f = dict(finding(), severity="severe", introduced_by_pr=False)
+        posted, _ = process.select([f], {f["file"]: [(f["start_line"], f["end_line"] + 5)]}, config.load(""))
+        self.assertTrue(posted[0]["in_diff"])
+        self.assertFalse(posted[0]["inline"])
+
 class Scratch(unittest.TestCase):
     def test_pr_symlinked_sr_dir_is_replaced(self):
         import shutil
