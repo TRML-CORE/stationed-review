@@ -464,6 +464,8 @@ class SandboxBroker(unittest.TestCase):
             started.set()
             time.sleep(0.2)
             slot["sb"] = Sb()
+            if slot.get("closed"):  # as sandbox.execute does after creating
+                slot["sb"].terminate()
             return "[exit 0]\n"
         with tempfile.TemporaryDirectory() as d:
             (Path(d, "x", "tree")).mkdir(parents=True)
@@ -477,6 +479,36 @@ class SandboxBroker(unittest.TestCase):
             finally:
                 b.close()
             self.assertEqual(killed, [1])
+
+    def test_cleanup_does_not_wait_for_a_running_repro(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), threading.Event()
+
+        class Sb:
+            def terminate(self):
+                killed.set()
+
+        def runner(tree, setup, slot, uid=None):
+            slot["sb"] = Sb()
+            started.set()
+            killed.wait(5)  # the remote command ends when its sandbox is terminated
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+                t.start()
+                started.wait(2)
+                t0 = time.monotonic()
+                sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+                self.assertLess(time.monotonic() - t0, 2)
+                self.assertTrue(killed.is_set())
+                t.join(2)
+            finally:
+                b.close()
 
     def test_upload_never_follows_symlinks(self):
         import io as _io
