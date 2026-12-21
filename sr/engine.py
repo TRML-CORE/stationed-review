@@ -321,6 +321,16 @@ def _best_entry(entries):
     return max(entries, key=lambda e: (KIND_RANK.get(e["kind"], 0), bool(e["output"].strip()), len(e["evidence"])))
 
 
+def _dup_chain(verdicts_map, cid):
+    chain, cur = [], cid
+    while True:
+        ref = (verdicts_map.get(cur) or {}).get("duplicate_of")
+        if not ref or not isinstance(ref, str) or ref == cid or ref in chain:
+            return chain
+        chain.append(ref)
+        cur = ref
+
+
 def aggregate_votes(cands, vote_maps, total=None):
     """Combine independent verifier passes: majority confirms, concrete ran refutation beats traced confirmations."""
     if not vote_maps:
@@ -341,18 +351,16 @@ def aggregate_votes(cands, vote_maps, total=None):
                                  "duplicate_of": nv["duplicate_of"], "command": nv["command"],
                                  "output": nv["output"], "evidence": nv["evidence"],
                                  "scope": nv["scope"], "not_covered": nv["not_covered"]})
-                # The direct link, not this pass's chain end: apply_verdicts follows chains on the combined map.
-                t = nv["duplicate_of"]
-                if t and t != cid:
-                    dup_targets.append(t)
+                # Every finding on this pass's chain is an original it called cid a copy of; passes that
+                # link through different steps (c3->c2->c1 vs c3->c1) still agree on c1.
+                dup_targets.extend(_dup_chain(vm, cid))
             else:
                 per_vote.append({"vote": idx, "verdict": "unverified", "kind": "traced", "duplicate_of": None})
 
         dup_target = None
         if dup_targets:
-            top_t, top_n = Counter(dup_targets).most_common(1)[0]
-            if top_n > total / 2:
-                dup_target = top_t
+            counts = Counter(dup_targets)  # first-seen order: the nearest original a majority agrees on
+            dup_target = next((t for t in counts if counts[t] > total / 2), None)
 
         confirmed = [e for e in entries if e["verdict"] == "confirmed"]
         refuted = [e for e in entries if e["verdict"] == "refuted"]
