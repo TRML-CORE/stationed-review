@@ -49,14 +49,15 @@ class RecordReview(unittest.TestCase):
         import json, os, tempfile
         from unittest import mock
         from sr import store
-        job = {"repo": "o/r", "number": 3}
+        job = {"repo": "o/r", "number": 3, "run_id": "aaaaaaaaaaaa"}
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "r.json")
             json.dump({"status": "posted", "rec": {"run_id": "x", "store": True}}, open(path, "w"))
             with mock.patch.object(store, "record_job") as rj:
                 modal_app.record_review(job, path, environ={"SR_STORE_URL": "https://s", "SR_STORE_KEY": "k"})
                 modal_app.record_review(job, os.path.join(d, "missing.json"), environ={})
-        self.assertEqual(rj.call_args_list[0].args[2:], ("posted", {"run_id": "x", "store": True}))
+        # The record's own run_id is ignored: root's run_id is the upsert key.
+        self.assertEqual(rj.call_args_list[0].args[2:], ("posted", {"run_id": "aaaaaaaaaaaa", "store": True}))
         self.assertEqual(rj.call_args_list[1].args[2], "failed")
         self.assertIsNone(rj.call_args_list[1].args[0])
 

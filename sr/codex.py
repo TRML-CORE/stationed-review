@@ -95,6 +95,7 @@ def _parse_jsonl(stdout, model=None):
     cost_usd = None
     last_text = ""
     err_msg = None
+    failed = False
     for line in (stdout or "").splitlines():
         line = line.strip()
         if not line:
@@ -112,6 +113,7 @@ def _parse_jsonl(stdout, model=None):
             if cost is not None:
                 cost_usd = (cost_usd or 0.0) + float(cost)
         elif etype == "turn.failed":
+            failed = True
             err = ev.get("error")
             err_msg = err.get("message") if isinstance(err, dict) else str(err)
         elif etype == "error":
@@ -120,7 +122,7 @@ def _parse_jsonl(stdout, model=None):
             item = ev.get("item")
             if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 last_text = item["text"]
-    return turns, cost_usd, last_text, err_msg
+    return turns, cost_usd, last_text, err_msg, failed
 
 
 def _extract_json(text):
@@ -163,17 +165,19 @@ def run(prompt, cwd, tools, schema, model="gpt-5.4", max_turns=40, timeout=1500,
         try:
             r = subprocess.run(cmd, input=prompt, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired as e:
-            raise CodexError(f"timed out after {timeout}s") from e
+            raise CodexError(f"timed out after {timeout}s",
+                             {"duration_ms": int(timeout * 1000), "timed_out": True, "provider": "codex"}) from e
         except FileNotFoundError as e:
             raise CodexError(f"codex binary not found: {binary}") from e
         raw_out = out_file.read_text() if out_file.exists() else ""
 
-    turns, cost_usd, last_text, err_msg = _parse_jsonl(r.stdout, model)
+    turns, cost_usd, last_text, err_msg, failed = _parse_jsonl(r.stdout, model)
     meta = {"duration_ms": int((time.time() - started) * 1000), "cost_usd": cost_usd,
             "turns": turns or None, "model": model, "provider": "codex"}
-    if err_msg:
-        raise CodexError(err_msg[:400], meta)
     data = drop_nulls(_extract_json(raw_out) or _extract_json(last_text))
+    # Codex also emits "error" events it recovers from (stream reconnects); valid output still counts.
+    if failed or (err_msg and not isinstance(data, dict)):
+        raise CodexError((err_msg or "turn failed")[:400], meta)
     if not isinstance(data, dict):
         detail = (r.stderr or r.stdout).strip()[-400:]
         raise CodexError(f"exit {r.returncode}: {detail or 'no structured output'}", meta)
