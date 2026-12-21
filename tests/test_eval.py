@@ -511,3 +511,50 @@ class SplitRounds(unittest.TestCase):
         self.assertEqual(out[-1][1]["stationed_findings"], [{"fp": "x"}])
         self.assertEqual(out[-1][1]["stationed_findings"], [{"fp": "x"}])
         self.assertEqual(build.split_rounds(dict(corpus), {"devin_findings": [{"commit_oid": "c" * 40}]})[0][0]["id"], "o/r#1")
+
+
+class ReviewThreadFixes(unittest.TestCase):
+    def test_codex_replay_model_keeps_a_claude_fallback(self):
+        from sr import config as sr_config, engine
+        cfg = replay._apply_overrides(sr_config.load(""), {"model": "codex:gpt-5.4"})
+        self.assertEqual(cfg["finder_models"], ["codex:gpt-5.4"])
+        self.assertEqual(cfg["model"], "opus")
+        self.assertEqual(engine.verifier_model(cfg), "opus")
+
+    def test_szz_ignores_base_commits_after_the_fork(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / "repo"
+            g = _init_git_repo(repo)
+            (repo / "calc.py").write_text("def div(a, b):\n    return a / b\n")
+            g("add", "."); g("commit", "-qm", "intro")
+            intro = g("rev-parse", "HEAD")
+            g("checkout", "-qb", "fix")
+            (repo / "calc.py").write_text("def div(a, b):\n    return 0 if b == 0 else a / b\n")
+            g("commit", "-qam", "fix")
+            fix = g("rev-parse", "HEAD")
+            g("checkout", "-q", "main")
+            (repo / "other.py").write_text("".join(f"x{i} = {i}\n" for i in range(20)))
+            g("add", "."); g("commit", "-qm", "unrelated")
+            base_tip = g("rev-parse", "HEAD")
+            sha, _ = build.szz_introducing_commit(str(repo), base_tip, fix)
+            self.assertEqual(sha, intro)
+
+    def test_one_judge_error_keeps_the_other_cases(self):
+        calls = {"n": 0}
+
+        def flaky(prompt, schema_obj):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise score.JudgeError("OpenAI HTTP 429")
+            return {"label": "valid", "reason": "ok"}
+
+        with tempfile.TemporaryDirectory() as d:
+            rp, kp, oj = Path(d) / "r.jsonl", Path(d) / "k.jsonl", Path(d) / "o.json"
+            build.write_jsonl(rp, [{"case_id": f"R#{i}", "findings": [{"file": "a.py", "start_line": 1,
+                                    "end_line": 1, "title": "t"}], "duration_s": 1.0, "cost_usd": 0.1}
+                                   for i in range(3)])
+            build.write_jsonl(kp, [{"id": f"R#{i}"} for i in range(3)])
+            report, _ = score.score_run(str(rp), str(kp), judge=score.JudgeClient(call_fn=flaky), out_json=str(oj))
+            self.assertEqual(report["cases"], 2)
+            self.assertEqual([f["case_id"] for f in report["failed_cases"]], ["R#0"])
+            self.assertTrue(oj.exists())
