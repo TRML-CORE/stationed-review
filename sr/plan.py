@@ -119,9 +119,8 @@ def check_plan(data, chunks, cfg, repo_dir=None):
         if not persp:
             persp = fallback[cid]["perspectives"]
         # PR text reaches the planner: it may add lenses, never drop correctness or deep effort's security.
-        for need in reversed(REQUIRED.get(cfg.get("effort"), ["correctness"])):
-            if need not in persp:
-                persp.insert(0, need)
+        required = REQUIRED.get(cfg.get("effort"), ["correctness"])  # first, so a budget cut skips extras
+        persp = required + [p for p in persp if p not in required]
         out[cid] = {"perspectives": persp, "files_to_read": _clean_paths(entry.get("files_to_read"), repo_dir)}
     return out
 

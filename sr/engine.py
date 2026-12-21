@@ -352,7 +352,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors, overviews, section_titles, chunk_errors = [], {}, set(), {}
+    errors, overviews, section_titles, chunk_errors, answered = [], {}, set(), {}, set()
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -364,7 +364,9 @@ def find(ctx, cfg, repo_dir, log):
                 chunk_errors.setdefault(cid, []).append(err)
         if not data:
             continue
-        if cid not in overviews:  # one pass describes each chunk; every lens writing its own areas repeats them
+        answered.add(cid)
+        # One pass describes each chunk (every lens writing its own areas repeats them); skip empty descriptions.
+        if cid not in overviews and (data["overview"] or data["sections"]):
             overviews[cid] = data["overview"]
             for sec in data["sections"]:
                 if (cid, sec.get("title")) not in section_titles:
@@ -380,7 +382,7 @@ def find(ctx, cfg, repo_dir, log):
     review["overview"] = "\n\n".join(o for o in overviews.values() if o)
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
-    lost = [cid for cid in chunk_errors if cid not in overviews]
+    lost = [cid for cid in chunk_errors if cid not in answered]
     if lost:
         # Publishing would mark the commit reviewed with these files never read; fail so a rerun covers them.
         raise claude.ClaudeError(f"every finder pass failed for {', '.join(lost)}: " + chunk_errors[lost[0]][0])
@@ -434,7 +436,8 @@ def scratch_copy(repo_dir, head):
     # checkout-index, not git archive: archive drops export-ignore paths (often tests/) and rewrites export-subst.
     env = dict(os.environ, GIT_INDEX_FILE=str(root / "index"))
     subprocess.run(["git", "-C", repo_dir, "read-tree", head], env=env, capture_output=True, check=True)
-    subprocess.run(["git", "-C", repo_dir, "checkout-index", "-a", f"--prefix={tree}/"], env=env,
+    # --work-tree, not --prefix: attributes fall back to the scratch tree, not the repo's current checkout.
+    subprocess.run(["git", "-C", repo_dir, f"--work-tree={tree}", "checkout-index", "-a"], env=env,
                    capture_output=True, check=True)
     (root / "index").unlink()
     sr_dir = tree / ".sr"
@@ -515,6 +518,16 @@ def _best_entry(entries):
     return max(entries, key=lambda e: (KIND_RANK.get(e["kind"], 0), bool(e["output"].strip()), len(e["evidence"])))
 
 
+def _dup_chain(verdicts_map, cid):
+    chain, cur = [], cid
+    while True:
+        ref = (verdicts_map.get(cur) or {}).get("duplicate_of")
+        if not ref or not isinstance(ref, str) or ref == cid or ref in chain:
+            return chain
+        chain.append(ref)
+        cur = ref
+
+
 def aggregate_votes(cands, vote_maps, total=None):
     """Combine independent verifier passes: majority confirms, concrete ran refutation beats traced confirmations."""
     if not vote_maps:
@@ -535,19 +548,17 @@ def aggregate_votes(cands, vote_maps, total=None):
                                  "duplicate_of": nv["duplicate_of"], "command": nv["command"],
                                  "output": nv["output"], "evidence": nv["evidence"],
                                  "scope": nv["scope"], "not_covered": nv["not_covered"]})
-                # The direct link, not this pass's chain end: apply_verdicts follows chains on the combined map.
-                t = nv["duplicate_of"]
-                if t and t != cid:
-                    dup_targets.append(t)
+                # Every finding on this pass's chain is an original it called cid a copy of; passes that
+                # link through different steps (c3->c2->c1 vs c3->c1) still agree on c1.
+                dup_targets.extend(_dup_chain(vm, cid))
             else:
                 per_vote.append({"vote": idx, "verdict": "unverified", "kind": "traced", "duplicate_of": None})
 
         dup_target = None
         if dup_targets:
-            top_t, top_n = Counter(dup_targets).most_common(1)[0]
-            if top_n > total / 2:
-                dup_target = top_t
-            else:
+            counts = Counter(dup_targets)  # first-seen order: the nearest original a majority agrees on
+            dup_target = next((t for t in counts if counts[t] > total / 2), None)
+            if dup_target is None:
                 devin_targets = [t for t in dup_targets if re.fullmatch(r"d\d+", t)]
                 if len(devin_targets) > total / 2:
                     dup_target = Counter(devin_targets).most_common(1)[0][0]

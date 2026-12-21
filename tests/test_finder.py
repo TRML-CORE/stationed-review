@@ -479,6 +479,20 @@ class ReviewThreadFixes(unittest.TestCase):
             review, _ = engine.find(make_ctx(make_file_diff("src/a.py", 40)), cfg, ".", log=lambda *_: None)
         self.assertEqual(len(review["sections"]), 3)
 
+    def test_empty_first_pass_does_not_hide_the_chunk_description(self):
+        cfg = config.load("effort: standard\nplanner_model: ''\nblind_spot: false\nmax_parallel: 1\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            if "integration" in prompt:
+                return {"overview": "desc", "sections": [{"title": "s", "files": []}], "findings": [],
+                        "prior": []}, {"cost_usd": 0.1}
+            return {"overview": "", "sections": [], "findings": [], "prior": []}, {"cost_usd": 0.1}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            review, _ = engine.find(make_ctx(make_file_diff("src/a.py", 40)), cfg, ".", log=lambda *_: None)
+        self.assertEqual(review["overview"], "desc")
+        self.assertEqual(len(review["sections"]), 1)
+
     def test_chunk_with_only_failed_passes_fails_the_review(self):
         cfg = config.load("effort: quick\nplanner_model: ''\nblind_spot: false\nchunk_max_lines: 50\n")
 
@@ -507,6 +521,9 @@ class ReviewThreadFixes(unittest.TestCase):
         out = plan.check_plan({"chunks": [{"id": "chunk-1", "perspectives": ["data"]}]}, chunks,
                               config.load("effort: standard"))
         self.assertEqual(out["chunk-1"]["perspectives"], ["correctness", "data"])
+        out = plan.check_plan({"chunks": [{"id": "chunk-1", "perspectives": ["correctness", "data"]}]}, chunks,
+                              config.load("effort: deep"))
+        self.assertEqual(out["chunk-1"]["perspectives"], ["correctness", "security", "data"])
 
     def test_codex_model_in_review_yml_keeps_a_claude_fallback(self):
         cfg = config.load("model: gpt-5.4\n")
