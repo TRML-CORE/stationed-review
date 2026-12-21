@@ -441,6 +441,8 @@ class ConfigAndPlacement(unittest.TestCase):
         self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
         self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
         self.assertEqual(config.load('max_inline: "0"')["max_inline"], 0)
+        for bad in (".inf", "-0.5", "2.5"):
+            self.assertEqual(config.load(f"max_inline: {bad}")["max_inline"], 10, bad)
 
     def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
         f = dict(finding(), severity="severe", introduced_by_pr=False)
