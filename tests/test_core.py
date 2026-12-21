@@ -253,8 +253,6 @@ class Rules(unittest.TestCase):
             self.assertEqual(gitctx.rules(d, "main"), {"REVIEW.md": "base rule\n"})
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Verdicts(unittest.TestCase):
@@ -532,3 +530,7 @@ class DevinSameBug(unittest.TestCase):
         ctx = {"rules": {}, "external": [{"file": "a.ts", "start_line": 76, "end_line": 82, "title": "Import overwrites"}]}
         self.assertIn("d1: a.ts:76-82 Import overwrites", engine.verify_prompt([cand], ctx, cfg))
         self.assertNotIn("DEVIN", engine.verify_prompt([cand], {"rules": {}}, cfg))
+
+
+if __name__ == "__main__":
+    unittest.main()
