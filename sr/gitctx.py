@@ -31,10 +31,13 @@ def diff_path(p):
 
 
 def changed_files(repo, base, head):
+    """Changed paths; a rename also lists its old path, so moving a file out of a guarded path still counts."""
     out = git(repo, "diff", "--name-status", "-M", f"{base}...{head}")
     files = []
     for line in out.splitlines():
         parts = line.split("\t")
+        if parts and parts[0].startswith("R") and len(parts) == 3:
+            files.append(diff_path(parts[1]))
         if parts and parts[-1]:
             files.append(diff_path(parts[-1]))
     return files
