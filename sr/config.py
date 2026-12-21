@@ -21,7 +21,6 @@ DEFAULTS = {
     "linear_enabled": True,
     "model": "opus",
     "verify_model": "",
-    "learn_model": "haiku",
     "learned_rules": True,        # load active learned rules from the store into finder/verifier prompts
     "max_learned_rules": 20,
     "budget": {"max_turns": None, "verify_max_turns": None, "timeout_s": 1500},
@@ -32,7 +31,7 @@ DEFAULTS = {
 DETECTORS = {"large_diff": 200, "cost_factor": 2, "baseline_days": 14, "min_baseline": 5, "traced_max": 0.5,
              "traced_window": 20, "traced_min": 5, "dup_max": 0.5, "dup_window": 20, "dup_min": 5}
 LEARN = {"min_signals": 3, "min_prs": 2, "min_authors": 2, "disable_negatives": 2, "disable_window_days": 14,
-         "batch_size": 40, "lookback_days": 30, "max_rules": 20}
+         "batch_size": 40, "lookback_days": 30, "max_rules": 20, "model": "haiku"}
 TURNS = {"quick": (25, 30), "standard": (50, 60), "deep": (90, 90)}
 THINKING = {"quick": "medium", "standard": "high", "deep": "max"}
 LENSES = {"quick": ["correctness"], "standard": ["correctness", "integration"],
@@ -71,10 +70,11 @@ def load(text):
     cfg["budget"]["verify_max_turns"] = cfg["budget"]["verify_max_turns"] or verify_t
     cfg["store"] = cfg["store"] is not False
     cfg["learned_rules"] = cfg["learned_rules"] is not False
-    try:
-        cfg["max_learned_rules"] = max(0, min(LEARN["max_rules"], int(cfg["max_learned_rules"])))
-    except (TypeError, ValueError):
-        cfg["max_learned_rules"] = LEARN["max_rules"]
+    v = cfg["max_learned_rules"]
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v)
+    cfg["max_learned_rules"] = min(LEARN["max_rules"], v) if isinstance(v, int) and not isinstance(v, bool) and v >= 0 \
+        else LEARN["max_rules"]
     for k in ("max_nits", "max_inline"):
         v = cfg[k]
         if isinstance(v, str) and v.strip().isdigit():  # YAML may quote numbers: max_inline: "0"
