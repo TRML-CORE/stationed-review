@@ -228,7 +228,8 @@ class FinderTopology(unittest.TestCase):
                 make_finding(title="Null dereference on empty input", confidence=0.7, severity="non_severe"),
             ], "prior": []}, {"cost_usd": 0.3, "turns": 2, "model": model, "provider": "claude"}
 
-        with mock.patch.object(models, "run", side_effect=fake_run):
+        with mock.patch.object(models, "run", side_effect=fake_run), \
+                mock.patch.dict(models.PROVIDERS["codex"], {"available": lambda: True}):
             found, metas = engine.find(make_ctx(diff), cfg, ".", log=lambda *_: None)
         by_title = {f["title"]: f for f in found["findings"]}
         self.assertEqual(set(by_title), {"Null dereference on empty input", "Unique codex finding"})
@@ -455,3 +456,55 @@ class PlannerPaths(unittest.TestCase):
             Path(d, "loop").symlink_to("loop")
             self.assertEqual(plan._clean_paths(["loop/x", "a\x00b", "app/[id]/my page.tsx"], d),
                              ["app/[id]/my page.tsx"])
+
+
+class ReviewThreadFixes(unittest.TestCase):
+    def _two_chunks(self):
+        return make_file_diff("src/a.py", 40) + make_file_diff("lib/b.py", 40)
+
+    def test_sections_come_from_one_pass_per_chunk(self):
+        cfg = config.load("effort: standard\nplanner_model: ''\nblind_spot: false\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            lens = "integration" if "integration" in prompt.split("UNTRUSTED")[0] else "correctness"
+            return {"overview": "o", "sections": [{"title": f"{lens} {i}", "files": []} for i in range(3)],
+                    "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1, "model": model}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            review, _ = engine.find(make_ctx(make_file_diff("src/a.py", 40)), cfg, ".", log=lambda *_: None)
+        self.assertEqual(len(review["sections"]), 3)
+
+    def test_chunk_with_only_failed_passes_fails_the_review(self):
+        cfg = config.load("effort: quick\nplanner_model: ''\nblind_spot: false\nchunk_max_lines: 50\n")
+
+        def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
+            if "lib/b.py" in prompt.split("UNTRUSTED")[-1]:
+                raise models.ModelError("timed out")
+            return {"overview": "o", "sections": [], "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1}
+
+        with mock.patch.object(models, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(engine.claude.ClaudeError, "chunk-2"):
+                engine.find(make_ctx(self._two_chunks()), cfg, ".", log=lambda *_: None)
+
+    def test_unavailable_codex_does_not_add_a_second_opus_pass(self):
+        cfg = config.load("effort: quick\nfinder_models: [opus, codex:gpt-5.4]\nplanner_model: ''\nblind_spot: false\n")
+        with mock.patch.object(models, "run", return_value=({"overview": "o", "sections": [], "findings": [],
+                                                              "prior": []}, {"cost_usd": 0.1})) as run, \
+                mock.patch.dict(models.PROVIDERS["codex"], {"available": lambda: False}):
+            engine.find(make_ctx(make_file_diff("src/a.py", 40)), cfg, ".", log=lambda *_: None)
+        self.assertEqual(run.call_count, 1)
+
+    def test_planner_cannot_drop_required_lenses(self):
+        chunks = [{"id": "chunk-1", "files": ["src/a.py"], "lines": 300}]
+        out = plan.check_plan({"chunks": [{"id": "chunk-1", "perspectives": ["data"]}]}, chunks,
+                              config.load("effort: deep"))
+        self.assertEqual(out["chunk-1"]["perspectives"], ["correctness", "security", "data"])
+        out = plan.check_plan({"chunks": [{"id": "chunk-1", "perspectives": ["data"]}]}, chunks,
+                              config.load("effort: standard"))
+        self.assertEqual(out["chunk-1"]["perspectives"], ["correctness", "data"])
+
+    def test_codex_model_in_review_yml_keeps_a_claude_fallback(self):
+        cfg = config.load("model: gpt-5.4\n")
+        self.assertEqual(cfg["finder_models"], ["gpt-5.4"])
+        self.assertEqual(cfg["model"], "opus")
+        self.assertEqual(engine.verifier_model(cfg), "opus")
