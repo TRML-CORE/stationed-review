@@ -190,7 +190,7 @@ def sync_pr(st, gh, repo, number, log=print):
              if source(t["comments"]["nodes"][0]) == "stationed"}
     # Unguarded: a failed write must stop the sync before the PR is marked merged, so the next run retries it.
     st.insert("feedback", feedback_rows(repo, number, threads), "external_id", True)
-    st.insert("devin_findings", devin_thread_rows(repo, number, threads), "comment_id")
+    st.insert("devin_findings", devin_thread_rows(repo, number, threads), "repo,pr,comment_id")
     for fp, t in by_fp.items():
         st.update("findings", {"repo": repo, "pr": number, "fp": fp},
                   {"comment_id": t["comments"]["nodes"][0].get("databaseId"),

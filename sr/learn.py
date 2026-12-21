@@ -1,8 +1,8 @@
 """Learned review rules from stored PR feedback.
 
 Collects feedback signals (reactions, replies, threads resolved without code change, human comments on PRs
-Stationed reviewed), distils candidate repo-scoped rules with one cheap model call per batch (`learn_model`,
-default `haiku`), manages the candidate -> active -> disabled lifecycle with audit transitions, and loads
+Stationed reviewed), distils candidate repo-scoped rules with one cheap model call per batch (`LEARN["model"]`
+or `--model`, default `haiku`), manages the candidate -> active -> disabled lifecycle with audit transitions, and loads
 active rules for finder/verifier prompts.
 """
 import importlib
@@ -192,10 +192,10 @@ def extract_batch(repo, batch, existing_rules, model=None, run_claude=None, cwd=
     if cwd is None:
         with tempfile.TemporaryDirectory(prefix="sr-learn-") as tmp:
             data, meta = runner(prompt, tmp, [], LEARN_SCHEMA,
-                                model=model or config.DEFAULTS["learn_model"], max_turns=3, timeout=180)
+                                model=model or config.LEARN["model"], max_turns=3, timeout=180)
     else:
         data, meta = runner(prompt, cwd, [], LEARN_SCHEMA,
-                            model=model or config.DEFAULTS["learn_model"], max_turns=3, timeout=180)
+                            model=model or config.LEARN["model"], max_turns=3, timeout=180)
     candidates = []
     for c in (data or {}).get("candidates") or []:
         text = _clean_rule(c.get("text"))
@@ -373,7 +373,7 @@ def _apply_batch_results(st, repo, rules, candidates, matches, neg_by_rule, now)
     created = 0
     for m in matches:
         r = by_id.get(m["rule_id"])
-        if not r or r.get("status") == "disabled":
+        if not r or r.get("status") == "disabled" or r.get("repo") != repo:
             continue
         seen = set(r.get("feedback_ids") or [])
         fresh = [s for s in m["signals"] if s["external_id"] not in seen]
@@ -421,6 +421,19 @@ def select_all(st, table, filters, columns="*", page=1000):
         offset += page
 
 
+def recent_findings(st, repo, since, feedback_rows):
+    """Findings created or resolved in the window, plus older ones on PRs the window's feedback is about."""
+    filters = [{"repo": repo, "created_at": f"gte.{since}"}, {"repo": repo, "resolved_at": f"gte.{since}"}]
+    prs = sorted({r["pr"] for r in feedback_rows if isinstance(r.get("pr"), int)})
+    if prs:
+        filters.append({"repo": repo, "pr": f"in.({','.join(map(str, prs))})"})
+    out = {}
+    for f in filters:
+        for row in select_all(st, "findings", f):
+            out.setdefault(row.get("id") or (row.get("pr"), row.get("fp"), row.get("comment_id")), row)
+    return list(out.values())
+
+
 def older_authors(st, rules, signals):
     """Authors of candidates' supporting feedback that is older than the lookback window."""
     recent = {s.get("external_id") for s in signals}
@@ -440,8 +453,9 @@ def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, 
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=cfg["lookback_days"])).isoformat()
     feedback_rows = select_all(st, "feedback", {"repo": repo, "created_at": f"gte.{since}"})
-    finding_rows = select_all(st, "findings", {"repo": repo, "created_at": f"gte.{since}"})
-    rules = select_all(st, "rules", {"repo": f'in.("{repo}","*")'})  # global rules share the lifecycle
+    finding_rows = recent_findings(st, repo, since, feedback_rows)
+    # Global rules are shown to the model (to avoid duplicates) but only change by hand, never from one repo's feedback.
+    rules = select_all(st, "rules", {"repo": f'in.("{repo}","*")'})
     signals = collect_signals(feedback_rows, finding_rows)
     processed = {fid for r in rules for fid in (r.get("feedback_ids") or [])}
     unprocessed = [s for s in signals if s["external_id"] not in processed]
@@ -456,7 +470,7 @@ def run_repo(st, repo, model=None, thresholds=None, log=print, run_claude=None, 
             log(f"learn {repo}: model batch {batches} failed: {redact(str(e))[:200]}")
             break
         created += _apply_batch_results(st, repo, rules, cands, matches, neg_by_rule, now)
-    life = evaluate_lifecycle(st, rules, signals, thresholds=cfg, now=now, log=log,
+    life = evaluate_lifecycle(st, [r for r in rules if r.get("repo") == repo], signals, thresholds=cfg, now=now, log=log,
                               eval_dir=eval_dir, gate=gate, neg_by_rule=neg_by_rule,
                               authors=older_authors(st, rules, signals))
     summary = dict(life, repo=repo, signals=len(signals), batches=batches, created=created)
