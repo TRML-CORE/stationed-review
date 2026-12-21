@@ -70,3 +70,22 @@ class RecordReview(unittest.TestCase):
     def test_redacts_new_supabase_secret_keys(self):
         from sr.redact import redact
         self.assertNotIn("sb_secret_", redact("key sb_secret_" + "a" * 30))
+
+
+@unittest.skipIf(modal_app is None, "modal not installed")
+class ModuleNames(unittest.TestCase):
+    def test_every_global_name_a_function_uses_exists(self):
+        import ast, builtins, inspect
+        tree = ast.parse(inspect.getsource(modal_app))
+        missing = set()
+        for fn in [n for n in tree.body if isinstance(n, ast.FunctionDef)]:
+            local = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)}
+            local |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            local |= {a.asname or a.name.split(".")[0] for n in ast.walk(fn)
+                      if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+            local |= {n.name for n in ast.walk(fn) if isinstance(n, ast.ExceptHandler) and n.name}
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in local \
+                        and not hasattr(modal_app, n.id) and not hasattr(builtins, n.id):
+                    missing.add(f"{fn.name}: {n.id}")
+        self.assertEqual(missing, set())
