@@ -566,3 +566,34 @@ class ReviewThreadFixes(unittest.TestCase):
                 score.score_run(str(rp), str(kp), judge=score.JudgeClient(call_fn=lambda *_: (_ for _ in ()).throw(
                     score.JudgeError("HTTP 401"))), out_json=str(oj))
             self.assertEqual(oj.read_text(), "previous")
+
+
+class ExtractTar(unittest.TestCase):
+    def _tar(self, members):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            for name, link in members:
+                ti = tarfile.TarInfo(name)
+                if link is None:
+                    data = b"x"
+                    ti.size = len(data)
+                    tf.addfile(ti, io.BytesIO(data))
+                else:
+                    ti.type, ti.linkname = tarfile.SYMTYPE, link
+                    tf.addfile(ti)
+        return buf.getvalue()
+
+    def test_relative_links_inside_the_repo_are_allowed(self):
+        import tempfile
+        from eval import replay
+        with tempfile.TemporaryDirectory() as d:
+            replay._extract_tar(self._tar([("README.md", None), ("docs/README.md", "../README.md")]), d)
+
+    def test_links_leaving_the_repo_or_written_through_are_rejected(self):
+        import tempfile
+        from eval import replay
+        for members in ([("docs/x", "../../etc/passwd")], [("abs", "/etc/passwd")],
+                        [("a/b", ".."), ("a/b/c", "../../..")]):
+            with tempfile.TemporaryDirectory() as d, self.assertRaises(RuntimeError, msg=members):
+                replay._extract_tar(self._tar(members), d)
