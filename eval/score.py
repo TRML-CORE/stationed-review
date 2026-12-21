@@ -321,6 +321,9 @@ def score_run(replay_path, keys_path, judge=None, out_json=None, out_md=None):
         except Exception as e:  # noqa: BLE001 - one judge error must not lose the other cases
             failed.append({"case_id": cid, "error": f"scoring: {type(e).__name__}: {e}"[:300]})
 
+    if replays and not per_pr:  # every case failed: keep the previous report instead of writing an empty one
+        raise RuntimeError(f"no case scored; {len(failed)} failed, first: {failed[0]['case_id']}: {failed[0]['error']}")
+
     df_num = sum(r["devin_fixed_score"] for r in per_pr)
     df_den = sum(r["devin_fixed_count"] for r in per_pr)
     inc_num = sum(r["incident_score"] for r in per_pr)
