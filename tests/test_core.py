@@ -83,7 +83,8 @@ class Process(unittest.TestCase):
 
     def test_config_keeps_defaults_for_wrongly_typed_sections(self):
         self.assertFalse(config.load("verify: false")["verify"]["enabled"])
-        self.assertEqual(config.load('paths_ignore: "docs/**"')["paths_ignore"], config.DEFAULTS["paths_ignore"])
+        self.assertEqual(config.load('paths_ignore: "docs/**"')["paths_ignore"], ["docs/**"])
+        self.assertEqual(config.load("paths_ignore: 3")["paths_ignore"], config.DEFAULTS["paths_ignore"])
         self.assertEqual(config.load("budget: null")["budget"]["timeout_s"], 1500)
 
     def test_hunks(self):
