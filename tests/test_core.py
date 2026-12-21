@@ -357,9 +357,9 @@ class Fixes(unittest.TestCase):
             r = subprocess.run(["git", "-C", d, "log", "--oneline", "--", "--output=x"], env=env,
                                capture_output=True, text=True)
             self.assertNotIn("not allowed", r.stderr)
-            r = subprocess.run(["git", "grep", "-e", "--output", "-e", "--ext-diff"], env=env, cwd=d,
-                               capture_output=True, text=True)
-            self.assertNotIn("not allowed", r.stderr)
+            # -e may be another option's value (grep -f -e -Ocat), so the argument after it is checked too.
+            r = subprocess.run(["git", "grep", "-f", "-e", "-Ocat"], env=env, cwd=d, capture_output=True, text=True)
+            self.assertIn("not allowed", r.stderr)
 
     def test_default_ignores_match_root_lock_files(self):
         from sr import config, process
@@ -443,6 +443,8 @@ class ConfigAndPlacement(unittest.TestCase):
         self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
         self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
         self.assertEqual(config.load('max_inline: "0"')["max_inline"], 0)
+        for bad in (".inf", "-0.5", "2.5"):
+            self.assertEqual(config.load(f"max_inline: {bad}")["max_inline"], 10, bad)
 
     def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
         f = dict(finding(), severity="severe", introduced_by_pr=False)
