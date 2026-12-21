@@ -321,6 +321,9 @@ class EvidenceLadderAndPost(unittest.TestCase):
         v5 = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="declaration uses 'sorry'")})
         exited = engine.normalize_verdict({"id": "c1", **ev("confirmed", "proved", output="checking\n[exit 1]\n")})
         self.assertEqual(exited["verdict"], "unverified")
+        native_then_proof = engine.normalize_verdict(
+            {"id": "c1", **ev("confirmed", "proved", output="node repro.js\n[exit 1]\nlake build\n[exit 0]\n")})
+        self.assertEqual(native_then_proof["verdict"], "confirmed")
         self.assertEqual(v5["verdict"], "unverified")
         from sr import claude
         env = claude.child_env({"CODE_PROOF_SKILL": "/srv/cp", "ELAN_HOME": "/srv/elan", "PATH": "/bin"})
