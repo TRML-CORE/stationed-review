@@ -9,9 +9,16 @@ BAD = ("--ou", "--op", "--ext")
 
 def refused(args):
     sub = args[0] if args else ""
+    pattern_next = False
     for a in args[1:]:
+        if pattern_next:  # grep -e PATTERN: the value is a search pattern, not an option
+            pattern_next = False
+            continue
         if a == "--":
             return None
+        if sub == "grep" and a in ("-e", "--regexp"):
+            pattern_next = True
+            continue
         if a.startswith(BAD) or (sub == "grep" and a.startswith("-") and not a.startswith("--") and "O" in a):
             return a
     return None

@@ -176,7 +176,8 @@ def scratch_copy(repo_dir, head):
     # checkout-index, not git archive: archive drops export-ignore paths (often tests/) and rewrites export-subst.
     env = dict(os.environ, GIT_INDEX_FILE=str(root / "index"))
     subprocess.run(["git", "-C", repo_dir, "read-tree", head], env=env, capture_output=True, check=True)
-    subprocess.run(["git", "-C", repo_dir, "checkout-index", "-a", f"--prefix={tree}/"], env=env,
+    # --work-tree, not --prefix: attributes fall back to the scratch tree, not the repo's current checkout.
+    subprocess.run(["git", "-C", repo_dir, f"--work-tree={tree}", "checkout-index", "-a"], env=env,
                    capture_output=True, check=True)
     (root / "index").unlink()
     sr_dir = tree / ".sr"
