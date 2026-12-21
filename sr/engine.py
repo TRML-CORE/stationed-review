@@ -340,7 +340,8 @@ def aggregate_votes(cands, vote_maps, total=None):
                                  "duplicate_of": nv["duplicate_of"], "command": nv["command"],
                                  "output": nv["output"], "evidence": nv["evidence"],
                                  "scope": nv["scope"], "not_covered": nv["not_covered"]})
-                t = _resolve_dup(vm, cid)
+                # The direct link, not this pass's chain end: apply_verdicts follows chains on the combined map.
+                t = nv["duplicate_of"]
                 if t and t != cid:
                     dup_targets.append(t)
             else:
@@ -372,6 +373,8 @@ def aggregate_votes(cands, vote_maps, total=None):
 
         agg = dict(rep, id=cid, verdict=verdict, duplicate_of=dup_target, votes=per_vote)
         out[cid] = agg
+    for cid in [c for c, v in out.items() if v["duplicate_of"] and _resolve_dup(out, c) is None]:
+        out[cid]["duplicate_of"] = None  # a cycle: none of them is the original
     return out
 
 

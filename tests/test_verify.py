@@ -136,8 +136,16 @@ class Votes(unittest.TestCase):
             {"c1": ev("confirmed", duplicate_of="d1"), "c2": ev("confirmed", duplicate_of="c1"), "c3": ev("confirmed")},
         ])
         self.assertEqual(agg["c1"]["duplicate_of"], "d1")
-        self.assertEqual(agg["c2"]["duplicate_of"], "d1")
+        self.assertEqual(agg["c2"]["duplicate_of"], "c1")
         self.assertEqual([c["id"] for c in engine.devin_duplicates(cs, agg, ctx)], ["c1", "c2"])
+        # Passes agreeing that c2 duplicates c1 still agree when only one of them also links c1 to d1.
+        split = engine.aggregate_votes(cs[:2], [
+            {"c1": ev("confirmed"), "c2": ev("confirmed", duplicate_of="c1")},
+            {"c1": ev("confirmed", duplicate_of="d1"), "c2": ev("confirmed", duplicate_of="c1")},
+            {"c1": ev("confirmed"), "c2": ev("confirmed")},
+        ])
+        self.assertEqual(split["c2"]["duplicate_of"], "c1")
+        self.assertEqual([c["id"] for c in engine.apply_verdicts(cs[:2], split)], ["c1"])
         # Cycle across all votes must not drop candidates
         cyc = engine.aggregate_votes(cs[:2], [
             {"c1": ev("confirmed", duplicate_of="c2"), "c2": ev("confirmed", duplicate_of="c1")},
