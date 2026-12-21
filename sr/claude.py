@@ -10,6 +10,7 @@ PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN
             "SR_SANDBOX_USER", "SR_SANDBOX_SOCK", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME", "MODAL_TOKEN_ID",
             "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
 DENY = ["WebFetch", "WebSearch", "Task", "NotebookEdit", "TodoWrite"]
+AGENT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "agent")
 FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
 
@@ -20,7 +21,9 @@ class ClaudeError(RuntimeError):
 def child_env(environ=None):
     """The agent's environment. On Modal, sr-run reaches root's sandbox broker through SR_SANDBOX_SOCK."""
     environ = os.environ if environ is None else environ
-    return {k: environ[k] for k in PASS_ENV if k in environ}
+    env = {k: environ[k] for k in PASS_ENV if k in environ}
+    env["PATH"] = AGENT_BIN + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    return env
 
 
 def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, effort=None, binary="claude"):

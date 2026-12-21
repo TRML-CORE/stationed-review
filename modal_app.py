@@ -107,11 +107,6 @@ def record_review(job, path, environ=os.environ, log=print):
 @app.function(secrets=[secret, store], timeout=3600, cpu=2.0, memory=4096, single_use_containers=True, max_containers=10)
 def review(job: dict):
     """Runs as root only to hand the job to the unprivileged `sr` user."""
-    path = "/tmp/job.json"
-    with open(path, "w") as f:
-        json.dump(job, f)
-    os.chmod(path, 0o600)
-    subprocess.run(["chown", "sr", path], check=True)
     env = dict(os.environ, HOME="/home/sr", SR_SANDBOX="modal", PYTHONPATH="/opt/stationed-review")
     env.pop("SR_JOB_SECRET", None)
     env.pop("SR_GITHUB_TOKEN", None)
@@ -122,8 +117,8 @@ def review(job: dict):
     pick_claude_token(env)
     broker = start_broker(env)
     try:
-        subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", path],
-                       cwd="/opt/stationed-review", env=env, check=False)
+        subprocess.run(["runuser", "-u", "sr", "--preserve-environment", "--", "python3", "-m", "sr", "job", "-"],
+                       cwd="/opt/stationed-review", env=env, check=False, input=json.dumps(job).encode())
     finally:
         broker.close()
     record_review(job, record)

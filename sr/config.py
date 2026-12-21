@@ -60,6 +60,12 @@ def load(text):
     cfg["budget"]["max_turns"] = cfg["budget"]["max_turns"] or find_t
     cfg["budget"]["verify_max_turns"] = cfg["budget"]["verify_max_turns"] or verify_t
     cfg["store"] = cfg["store"] is not False
+    for k in ("max_nits", "max_inline"):
+        v = cfg[k]
+        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
+    for k in ("paths_ignore", "sensitive_paths"):
+        v = [cfg[k]] if isinstance(cfg[k], str) else cfg[k]
+        cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
     if cfg["check_policy"] not in ("completed", "no_open_severe"):
         cfg["check_policy"] = "completed"
     return cfg

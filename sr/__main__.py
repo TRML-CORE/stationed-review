@@ -48,7 +48,7 @@ def main(argv=None):
         outcomes.cron()
         return
     if a.cmd == "job":
-        job = json.load(open(a.file))
+        job = json.load(sys.stdin if a.file == "-" else open(a.file))
         bad = validate(job)
         if bad:
             sys.exit(f"invalid job fields: {', '.join(bad)}")
