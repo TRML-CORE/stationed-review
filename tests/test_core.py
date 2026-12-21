@@ -490,7 +490,7 @@ class SandboxBroker(unittest.TestCase):
             def terminate(self):
                 killed.set()
 
-        def runner(tree, setup, slot, uid=None):
+        def runner(tree, setup, slot, uid=None, **kw):
             slot["sb"] = Sb()
             started.set()
             killed.wait(5)  # the remote command ends when its sandbox is terminated
