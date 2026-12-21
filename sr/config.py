@@ -56,11 +56,10 @@ def load(text):
     cfg["budget"]["max_turns"] = cfg["budget"]["max_turns"] or find_t
     cfg["budget"]["verify_max_turns"] = cfg["budget"]["verify_max_turns"] or verify_t
     for k in ("max_nits", "max_inline"):
-        try:
-            v = -1 if isinstance(cfg[k], bool) else int(cfg[k])  # YAML may quote numbers: max_inline: "0"
-        except (TypeError, ValueError):
-            v = -1
-        cfg[k] = v if v >= 0 else DEFAULTS[k]
+        v = cfg[k]
+        if isinstance(v, str) and v.strip().isdigit():  # YAML may quote numbers: max_inline: "0"
+            v = int(v)
+        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else DEFAULTS[k]
     for k in ("paths_ignore", "sensitive_paths"):
         v = [cfg[k]] if isinstance(cfg[k], str) else cfg[k]
         cfg[k] = [p for p in v if isinstance(p, str)] if isinstance(v, list) else list(DEFAULTS[k])
