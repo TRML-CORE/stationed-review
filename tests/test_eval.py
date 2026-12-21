@@ -538,6 +538,9 @@ class ReviewThreadFixes(unittest.TestCase):
             base_tip = g("rev-parse", "HEAD")
             sha, _ = build.szz_introducing_commit(str(repo), base_tip, fix)
             self.assertEqual(sha, intro)
+            # An explicit baseline is used as given, even when it is not an ancestor of the fix.
+            sha, _ = build.szz_introducing_commit(str(repo), base_tip, fix, fork_point=False)
+            self.assertEqual(sha, base_tip)
 
     def test_one_judge_error_keeps_the_other_cases(self):
         calls = {"n": 0}
@@ -558,3 +561,8 @@ class ReviewThreadFixes(unittest.TestCase):
             self.assertEqual(report["cases"], 2)
             self.assertEqual([f["case_id"] for f in report["failed_cases"]], ["R#0"])
             self.assertTrue(oj.exists())
+            oj.write_text("previous")
+            with self.assertRaisesRegex(RuntimeError, "no case scored"):
+                score.score_run(str(rp), str(kp), judge=score.JudgeClient(call_fn=lambda *_: (_ for _ in ()).throw(
+                    score.JudgeError("HTTP 401"))), out_json=str(oj))
+            self.assertEqual(oj.read_text(), "previous")
