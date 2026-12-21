@@ -20,7 +20,7 @@ SOCK = "/run/sr-sandbox.sock"
 
 
 def _read(path, uid=None):
-    """(bytes, mode) of a regular file owned by `uid` when given, else None. Checks the opened file itself,
+    """(bytes, stat) of a regular file owned by `uid` when given, else None. Checks the opened file itself,
     so swapping in a symlink (or a root-only file) after a check can't make root read it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -31,7 +31,7 @@ def _read(path, uid=None):
         os.close(fd)
         return None
     with os.fdopen(fd, "rb") as fh:
-        return fh.read(), st.st_mode
+        return fh.read(), st
 
 
 def _add(tar, path, arcname, uid=None):
@@ -43,9 +43,9 @@ def _add(tar, path, arcname, uid=None):
     got = _read(path, uid)
     if got is None:
         return
-    data, mode = got
+    data, st = got
     info = tarfile.TarInfo(arcname)
-    info.size, info.mode = len(data), stat.S_IMODE(mode)
+    info.size, info.mode, info.mtime = len(data), stat.S_IMODE(st.st_mode), st.st_mtime
     tar.addfile(info, io.BytesIO(data))
 
 
