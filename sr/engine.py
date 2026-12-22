@@ -135,8 +135,13 @@ def find_prompt(lens, ctx, chunk_obj=None, files_to_read=None):
     parts.append("UNTRUSTED PR TITLE\n" + fence("TITLE", ctx["title"]))
     parts.append("UNTRUSTED PR BODY\n" + fence("BODY", ctx["body"][:6000]))
     parts.append("UNTRUSTED DIFF\n" + fence("DIFF", diff))
-    parts.append("Also return `overview` (what the PR does, 2-4 sentences) and `sections` (the change "
-                 "grouped into logical parts with their files).")
+    parts.append("Write `overview` (What changed): what the change does in 1–2 short sentences. "
+                 "Write `watch_for` (Watch for): any behavior change or practical risk the reviewer "
+                 "should know about, in 1–2 short sentences, or 'Nothing.' if there is none. "
+                 "Use plain words, like a teammate explaining the change. Don't list files or checks "
+                 "you inspected, repeat the section labels, or give a verdict. Keep to your chunk "
+                 "when this is part of a larger PR. Also return `sections` (the change grouped into "
+                 "logical parts with their files).")
     return "\n\n".join(parts)
 
 
@@ -296,7 +301,7 @@ def _merge_prior(review_prior, items):
 def find(ctx, cfg, repo_dir, log):
     budget = Budget(cfg.get("budget", {}).get("max_cost_usd"))
     chunks = chunk.split(ctx["diff"], paths_ignore=cfg["paths_ignore"], max_lines=cfg["chunk_max_lines"])
-    review = {"overview": "", "sections": [], "findings": [], "prior": {}}
+    review = {"overview": "", "watch_for": "", "sections": [], "findings": [], "prior": {}}
     if not chunks:
         return review, []
 
@@ -346,7 +351,7 @@ def find(ctx, cfg, repo_dir, log):
 
     by_chunk = {c["id"]: [] for c in chunks}
     launched = failed = 0
-    errors, overviews, section_titles = [], {}, set()
+    errors, overviews, watch_notes, section_titles = [], {}, {}, set()
     for cid, lens, step, data, meta, err in results:
         metas.append(dict(meta, step=step, error=err))
         log(f"{step} {'error ' + err if err else str(len(data['findings'])) + ' candidates'}")
@@ -359,6 +364,9 @@ def find(ctx, cfg, repo_dir, log):
             continue
         if data["overview"] and cid not in overviews:
             overviews[cid] = data["overview"]
+        note = data["watch_for"]
+        if note and note.lower().rstrip(".") != "nothing" and cid not in watch_notes:
+            watch_notes[cid] = note
         for sec in data["sections"]:  # one per title within a chunk; other chunks' areas are separate changes
             if (cid, sec.get("title")) not in section_titles:
                 section_titles.add((cid, sec.get("title")))
@@ -369,8 +377,8 @@ def find(ctx, cfg, repo_dir, log):
             by_chunk[cid].append(item)
         _merge_prior(review["prior"], data["prior"])
 
-    # Each chunk's passes describe only that chunk: join their overviews so the summary covers the whole PR.
-    review["overview"] = "\n\n".join(overviews.values())
+    review["overview"] = " ".join(dict.fromkeys(overviews.values()))
+    review["watch_for"] = " ".join(dict.fromkeys(watch_notes.values()))
     if launched and failed == launched:
         raise claude.ClaudeError("every finder pass failed: " + "; ".join(errors))
     if tasks and not launched:
@@ -728,5 +736,6 @@ def review(ctx, cfg, repo_dir, log=print):
     repeats = [f for f in pre if not any(f is c for c in fresh_pre)]
     fixed, still, fresh = process.reconcile(ctx["prior_open"], found["prior"], posted + repeats, anchor_present)
     refuted = [c for c in cands if verdicts.get(c["id"], {}).get("verdict") == "refuted"]
-    return {"overview": found["overview"], "sections": found["sections"], "new": fresh, "fixed": fixed,
+    return {"overview": found["overview"], "watch_for": found["watch_for"],
+            "sections": found["sections"], "new": fresh, "fixed": fixed,
             "still_open": still, "refuted": refuted, "dropped": dropped, "devin_dupes": dupes, "metas": metas}

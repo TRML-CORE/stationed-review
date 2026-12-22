@@ -1,8 +1,9 @@
 {
   "type": "object",
-  "required": ["overview", "sections", "findings"],
+  "required": ["overview", "watch_for", "sections", "findings"],
   "properties": {
-    "overview": {"type": "string", "maxLength": 1200},
+    "overview": {"type": "string", "maxLength": 400},
+    "watch_for": {"type": "string", "maxLength": 400},
     "sections": {"type": "array", "maxItems": 20, "items": {
       "type": "object", "required": ["title", "files"],
       "properties": {"title": {"type": "string"}, "summary": {"type": "string"},

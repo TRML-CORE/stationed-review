@@ -388,7 +388,8 @@ class Fixes(unittest.TestCase):
         from sr import engine
         prior = dict(finding(), fp=process.fingerprint(finding()), inline=True)
         again = finding()
-        review = {"overview": "", "sections": [], "findings": [again], "prior": {prior["fp"]: "fixed"}}
+        review = {"overview": "", "watch_for": "", "sections": [], "findings": [again],
+                  "prior": {prior["fp"]: "fixed"}}
         ctx = {"diff": "+++ b/app/x.py\n@@ -1,0 +1,20 @@\n", "prior_open": [prior], "head_sha": "h"}
         cfg = config.load("")
         with mock.patch.object(engine, "find", return_value=(review, [])), \

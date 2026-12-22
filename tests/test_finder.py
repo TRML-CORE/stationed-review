@@ -284,7 +284,8 @@ class FinderTopology(unittest.TestCase):
 
         def fake_run(prompt, cwd, tools, sch, model="opus", **kw):
             name = "a" if "src/a.py" in prompt.split("UNTRUSTED")[-1] else "b"
-            return {"overview": f"changes {name}", "sections": [{"title": name, "files": []}],
+            return {"overview": f"changes {name}", "watch_for": "Nothing." if name == "a" else "Old clients need updating.",
+                    "sections": [{"title": name, "files": []}],
                     "findings": [], "prior": []}, {"cost_usd": 0.1, "turns": 1, "model": model, "provider": "claude"}
 
         with mock.patch.object(models, "run", side_effect=fake_run):
@@ -292,6 +293,7 @@ class FinderTopology(unittest.TestCase):
         self.assertEqual(sorted(s["title"] for s in review["sections"]), ["a", "b"])
         self.assertIn("changes a", review["overview"])
         self.assertIn("changes b", review["overview"])
+        self.assertEqual(review["watch_for"], "Old clients need updating.")
 
     def test_same_section_title_in_two_chunks_keeps_both(self):
         diff = make_file_diff("src/a.py", 40) + make_file_diff("lib/b.py", 40)
@@ -324,7 +326,7 @@ class FinderTopology(unittest.TestCase):
             out = engine.review(make_ctx(diff), cfg, ".", log=lambda *_: None)
         self.assertEqual(calls, 1)
         mverify.assert_not_called()
-        self.assertEqual(set(out), {"overview", "sections", "new", "fixed", "still_open",
+        self.assertEqual(set(out), {"overview", "watch_for", "sections", "new", "fixed", "still_open",
                                     "refuted", "dropped", "devin_dupes", "metas"})
         self.assertTrue(any(m.get("step") == "verify" and m.get("skipped") == "budget" for m in out["metas"]))
 

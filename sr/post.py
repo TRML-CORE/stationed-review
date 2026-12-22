@@ -83,6 +83,36 @@ def needs_human_review(paths):
     return f"Needs human review: {shown}{more}"
 
 
+def review_reason(path):
+    path = path.lower()
+    if path.startswith(".github/workflows/"):
+        return "CI config"
+    if path.startswith(".github/"):
+        return "GitHub config"
+    if process.match_path(path, "**/migrations/**"):
+        return "database migrations"
+    if path.startswith("infra/"):
+        return "infrastructure"
+    if process.match_path(path, "**/*auth*") or process.match_path(path, "**/*session*"):
+        return "login or session code"
+    return "files this repo flags for review"
+
+
+def verdict(count, sensitive):
+    if not count:
+        text = "I didn't find any bugs."
+    else:
+        text = "There's 1 open issue, listed below." if count == 1 else f"There are {count} open issues, listed below."
+    if sensitive:
+        reasons = {}
+        for path in sensitive[:20]:
+            reasons.setdefault(review_reason(path), []).append(f"`{clean(path, 200)}`")
+        changes = "; ".join(f"{reason} ({', '.join(paths)})" for reason, paths in reasons.items())
+        more = f"; and {len(sensitive) - 20} more files" if len(sensitive) > 20 else ""
+        text += f" A person should still look at this because it changes {changes}{more}."
+    return text
+
+
 def _details_block(lines, findings, run_id, heading):
     lines.append(heading)
     for f in findings:
@@ -95,10 +125,10 @@ def _details_block(lines, findings, run_id, heading):
 
 def summary_body(result, st, meta, sensitive=()):
     open_f = st["findings"]
-    lines = [state.STICKY, "## Stationed Review", clean(result["overview"], 1200) or "_No overview._"]
-    human = needs_human_review(sensitive)
-    if human:
-        lines.append(f"**{human}**")
+    changed = clean(result["overview"], 1200) or "No summary available."
+    watch_for = clean(result.get("watch_for"), 1200) or "Nothing."
+    lines = [state.STICKY, "## Stationed Review", f"**What changed:** {changed}",
+             f"**Watch for:** {watch_for}", f"**Verdict:** {verdict(len(open_f), sensitive)}"]
     if result["sections"]:
         lines.append("<details><summary>Changes by area</summary>\n")
         for s in result["sections"]:

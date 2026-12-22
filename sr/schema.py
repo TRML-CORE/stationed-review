@@ -43,11 +43,15 @@ def check_finding(f):
 
 def check_review(obj):
     if not isinstance(obj, dict):
-        return {"overview": "", "sections": [], "findings": [], "prior": []}
+        return {"overview": "", "watch_for": "", "sections": [], "findings": [], "prior": []}
     findings = [g for g in (check_finding(f) for f in obj.get("findings") or []) if g]
     prior = [p for p in obj.get("prior") or []
              if isinstance(p, dict) and p.get("status") in ("fixed", "still_open", "obsolete")
              and isinstance(p.get("fingerprint"), str)]
     sections = [s for s in obj.get("sections") or [] if isinstance(s, dict) and s.get("title")][:20]
-    return {"overview": str(obj.get("overview", ""))[:1200], "sections": sections,
+    overview = obj.get("overview")
+    watch_for = obj.get("watch_for")
+    return {"overview": overview.strip()[:400] if isinstance(overview, str) else "",
+            "watch_for": watch_for.strip()[:400] if isinstance(watch_for, str) else "",
+            "sections": sections,
             "findings": findings[:40], "prior": prior}

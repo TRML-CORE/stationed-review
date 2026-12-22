@@ -104,6 +104,8 @@ class Hardening(unittest.TestCase):
         self.assertIn("Summary-only findings", body)
         self.assertIn("Bug 3", body)
         self.assertIn("Bug 4", body)
+        self.assertIn("**Watch for:** Nothing.", body)
+        self.assertIn("**Verdict:** There are 5 open issues, listed below.", body)
 
     def test_sensitive_paths_in_summary_and_check(self):
         files = ["README.md", ".github/workflows/ci.yml", "db/migrations/001.sql", "migrations/002.sql",
@@ -112,14 +114,23 @@ class Hardening(unittest.TestCase):
         self.assertEqual(matched, files[1:])
 
         gh = FakeGH()
-        res = {"overview": "o", "sections": [], "new": [], "fixed": [], "still_open": [], "refuted": [], "dropped": []}
-        meta = dict(self.meta, files=[".github/workflows/ci.yml", "app/auth/login.py"])
+        res = {"overview": "This PR stops CI from running twice on the same commit.",
+               "watch_for": "Branches without a PR no longer get CI.",
+               "sections": [{"title": "CI", "summary": "Runs CI once.", "files": [files[1]]}],
+               "new": [], "fixed": [], "still_open": [], "refuted": [finding()], "dropped": []}
+        meta = dict(self.meta, files=files)
         post.publish(gh, 1, "b" * 40, 2, res, state.empty(), None, dict(config.DEFAULTS), meta)
         body = next(c for c in gh.calls if c[0] == "upsert_comment")[1][2]
         check_summary = next(c for c in gh.calls if c[0] == "check")[2]["output"]["summary"]
-        expected = "Needs human review: .github/workflows/ci.yml, app/auth/login.py"
-        self.assertIn(expected, body)
-        self.assertIn(expected, check_summary)
+        self.assertIn("**What changed:** This PR stops CI from running twice on the same commit.\n\n"
+                      "**Watch for:** Branches without a PR no longer get CI.\n\n"
+                      "**Verdict:** I didn't find any bugs. A person should still look at this because it changes "
+                      "CI config (`.github/workflows/ci.yml`); database migrations (`db/migrations/001.sql`, "
+                      "`migrations/002.sql`); infrastructure (`infra/main.tf`); "
+                      "login or session code (`app/auth/jwt.py`, `src/session_store.py`).", body)
+        self.assertIn("<details><summary>Changes by area</summary>", body)
+        self.assertNotIn("Needs human review:", body)
+        self.assertIn("Needs human review: " + ", ".join(matched), check_summary)
 
     def test_redaction_and_clean_on_posted_strings(self):
         lin_key = "lin_api_" + "z" * 30
