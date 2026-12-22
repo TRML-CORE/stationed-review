@@ -38,7 +38,8 @@ def ignored(path, patterns):
 
 
 def sensitive_files(files, patterns):
-    return [p for p in files if any(match_path(p, pat) for pat in patterns)]
+    # Case-insensitive, so src/Auth/Login.ts and SessionStore.ts still need a human.
+    return [p for p in files if any(match_path(p.lower(), pat.lower()) for pat in patterns)]
 
 
 def place(f, file_hunks, slack=8):
