@@ -33,11 +33,49 @@ class PickClaudeToken(unittest.TestCase):
 
 @unittest.skipIf(modal_app is None, "modal not installed")
 class ShareModalSocket(unittest.TestCase):
-    def test_grants_the_sr_group_access_to_the_unix_socket(self):
+    def test_broker_replaces_modal_access_for_the_sr_user(self):
+        import os
         from unittest import mock
-        with mock.patch.object(modal_app.subprocess, "run") as run, mock.patch.object(modal_app.os, "chmod") as chmod:
-            modal_app.share_modal_socket({"MODAL_SERVER_URL": "unix:/run/modal.sock"})
-            run.assert_called_once_with(["chgrp", "sr", "/run/modal.sock"], check=False)
-            chmod.assert_called_once_with("/run/modal.sock", 0o770)
-            modal_app.share_modal_socket({"MODAL_SERVER_URL": "https://api.modal.com"})
-            run.assert_called_once()
+        env = {"MODAL_SERVER_URL": "unix:/run/modal.sock", "MODAL_TASK_ID": "t", "PATH": "/bin"}
+        with mock.patch("pwd.getpwnam", return_value=mock.Mock(pw_uid=os.getuid(), pw_gid=os.getgid())), \
+                mock.patch("sr.sandbox.Broker.start", lambda self: self):
+            broker = modal_app.start_broker(env)
+        self.assertEqual(env, {"PATH": "/bin", "SR_SANDBOX_SOCK": broker.path})
+
+
+@unittest.skipIf(modal_app is None, "modal not installed")
+class RecordReview(unittest.TestCase):
+    def test_root_records_the_job_file_with_its_own_store(self):
+        import json, os, tempfile
+        from unittest import mock
+        from sr import store
+        job = {"repo": "o/r", "number": 3, "run_id": "aaaaaaaaaaaa"}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "r.json")
+            json.dump({"status": "posted", "rec": {"run_id": "x", "store": True}}, open(path, "w"))
+            with mock.patch.object(store, "record_job") as rj:
+                modal_app.record_review(job, path, environ={"SR_STORE_URL": "https://s", "SR_STORE_KEY": "k"})
+                modal_app.record_review(job, os.path.join(d, "missing.json"), environ={})
+        # The record's own run_id is ignored: root's run_id is the upsert key.
+        self.assertEqual(rj.call_args_list[0].args[2:], ("posted", {"run_id": "aaaaaaaaaaaa", "store": True}))
+        self.assertEqual(rj.call_args_list[1].args[2], "failed")
+        self.assertIsNone(rj.call_args_list[1].args[0])
+
+    def test_record_file_must_be_a_regular_file(self):
+        import os, tempfile
+        from unittest import mock
+        from sr import store
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "t.json")
+            open(target, "w").write('{"status": "posted", "rec": {"run_id": "x"}}')
+            link, fifo = os.path.join(d, "link.json"), os.path.join(d, "fifo")
+            os.symlink(target, link)
+            os.mkfifo(fifo)
+            with mock.patch.object(store, "record_job") as rj:
+                modal_app.record_review({}, link, environ={})
+                modal_app.record_review({}, fifo, environ={})
+        self.assertEqual([c.args[2] for c in rj.call_args_list], ["failed", "failed"])
+
+    def test_redacts_new_supabase_secret_keys(self):
+        from sr.redact import redact
+        self.assertNotIn("sb_secret_", redact("key sb_secret_" + "a" * 30))

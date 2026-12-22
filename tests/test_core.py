@@ -1,6 +1,7 @@
+import os
+import time
 import base64
 import json
-import os
 import subprocess
 import tempfile
 import unittest
@@ -303,7 +304,7 @@ class Devin(unittest.TestCase):
             n = 0
             def pr_review_comments(self, number):
                 return [{"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 20, "start_line": 18,
-                         "body": "🔴 **Overrides return on handle reuse**\n\nmore"},
+                         "id": 7, "body": "<!-- devin-review-comment {\"id\": \"BUG_1\"} -->\n\n🔴 **Overrides return on handle reuse**\n\nmore"},
                         {"user": {"login": "devin-ai-integration[bot]"}, "path": "a.py", "line": 21, "in_reply_to_id": 1, "body": "x"},
                         {"user": {"login": "someone"}, "path": "b.py", "line": 3, "body": "nit"}]
             def check_runs(self, sha):
@@ -314,7 +315,8 @@ class Devin(unittest.TestCase):
                 return []
         g = G()
         fs = devin.findings(g, 1)
-        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse"}])
+        self.assertEqual(fs, [{"file": "a.py", "start_line": 18, "end_line": 20, "title": "Overrides return on handle reuse",
+                               "comment_id": 7, "severity": "severe"}])
         self.assertEqual(devin.wait(g, "s", sleep=lambda s: None), "completed")
 
         class Never:
@@ -360,13 +362,13 @@ class Fixes(unittest.TestCase):
             out = subprocess.run([str(sr_run)], cwd=scratch, env=env, capture_output=True, text=True).stdout
             self.assertEqual(out.strip(), "engine")
 
-    def test_agent_env_keeps_modal_settings_only_on_modal(self):
+    def test_agent_env_gets_the_broker_socket_but_no_modal_settings(self):
         from sr import claude
-        base = {"PATH": "/bin", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u", "GITHUB_TOKEN": "x"}
+        base = {"PATH": "/bin", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u", "GITHUB_TOKEN": "x",
+                "SR_SANDBOX_SOCK": "/run/s.sock"}
         path = claude.AGENT_BIN + os.pathsep + "/bin"
         self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="modal")),
-                         {"PATH": path, "SR_SANDBOX": "modal", "MODAL_TASK_ID": "t", "MODAL_SERVER_URL": "u"})
-        self.assertEqual(claude.child_env(dict(base, SR_SANDBOX="local")), {"PATH": path, "SR_SANDBOX": "local"})
+                         {"PATH": path, "SR_SANDBOX": "modal", "SR_SANDBOX_SOCK": "/run/s.sock"})
 
     def test_agent_git_refuses_writing_and_program_options(self):
         from sr import claude
@@ -565,6 +567,134 @@ class Scratch(unittest.TestCase):
                 shutil.rmtree(root)
 
 
+class SandboxBroker(unittest.TestCase):
+    def test_broker_runs_owned_trees_and_refuses_others(self):
+        import os
+        from sr import sandbox
+        calls = []
+
+        def runner(tree, setup, slot, uid=None):
+            calls.append((tree, setup, uid))
+            return "ran\n[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "sr-verify-x")
+            (root / "tree").mkdir(parents=True)
+            mine = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                out = sandbox.request({"tree": str(root / "tree"), "setup": True}, mine.path)
+                self.assertIn("[exit 0]", out)
+                self.assertEqual(calls, [(str((root / "tree").resolve()), True, os.getuid())])
+                self.assertIn("refused", sandbox.request({"tree": "relative"}, mine.path))
+            finally:
+                mine.close()
+            other = sandbox.Broker(os.getuid() + 1, os.getgid(), path=str(Path(d, "c.sock")), runner=runner).start()
+            try:
+                self.assertIn("refused", sandbox.request({"tree": str(root / "tree")}, other.path))
+            finally:
+                other.close()
+            self.assertEqual(len(calls), 1)
+
+    def test_cleanup_during_sandbox_creation_still_terminates_it(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), []
+
+        class Sb:
+            def terminate(self):
+                killed.append(1)
+
+        def runner(tree, setup, slot, uid=None):
+            started.set()
+            time.sleep(0.2)
+            slot["sb"] = Sb()
+            if slot.get("closed"):  # as sandbox.execute does after creating
+                slot["sb"].terminate()
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+                t.start()
+                started.wait(2)
+                sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+                t.join(2)
+            finally:
+                b.close()
+            self.assertTrue(killed)
+
+    def test_close_kills_a_sandbox_still_being_created_after_cleanup(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), []
+
+        class Sb:
+            def terminate(self):
+                killed.append(1)
+
+        def runner(tree, setup, slot, uid=None, **kw):
+            started.set()
+            time.sleep(0.3)
+            slot["sb"] = Sb()  # no closed check: close() must still reach it
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+            t.start()
+            started.wait(2)
+            sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+            b.close()
+            t.join(2)
+            self.assertEqual(killed, [1])
+
+    def test_cleanup_does_not_wait_for_a_running_repro(self):
+        import os
+        import threading
+        from sr import sandbox
+        started, killed = threading.Event(), threading.Event()
+
+        class Sb:
+            def terminate(self):
+                killed.set()
+
+        def runner(tree, setup, slot, uid=None, **kw):
+            slot["sb"] = Sb()
+            started.set()
+            killed.wait(5)  # the remote command ends when its sandbox is terminated
+            return "[exit 0]\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d, "x", "tree")).mkdir(parents=True)
+            b = sandbox.Broker(os.getuid(), os.getgid(), path=str(Path(d, "b.sock")), runner=runner).start()
+            try:
+                t = threading.Thread(target=sandbox.request, args=({"tree": str(Path(d, "x", "tree"))}, b.path))
+                t.start()
+                started.wait(2)
+                t0 = time.monotonic()
+                sandbox.request({"tree": str(Path(d, "x").resolve()), "cleanup": True}, b.path)
+                self.assertLess(time.monotonic() - t0, 2)
+                self.assertTrue(killed.is_set())
+                t.join(2)
+            finally:
+                b.close()
+
+    def test_upload_never_follows_symlinks(self):
+        import io as _io
+        import tarfile as _tf
+        from sr.sandbox import tar_tree
+        with tempfile.TemporaryDirectory() as d:
+            secret = Path(d, "secret")
+            secret.write_text("root only\n")
+            tree = Path(d, "tree")
+            (tree / ".sr").mkdir(parents=True)
+            (tree / ".sr" / "run.sh").write_text("true\n")
+            (tree / ".sr" / "env").symlink_to(secret)
+            tar = _tf.open(fileobj=_io.BytesIO(tar_tree(tree, {})), mode="r:gz")
+            self.assertNotIn(".sr/env", tar.getnames())
+
+
 class SandboxUpload(unittest.TestCase):
     def test_nested_sr_files_are_uploaded(self):
         import io as _io
@@ -576,6 +706,21 @@ class SandboxUpload(unittest.TestCase):
             (Path(d) / ".sr" / "fixtures" / "a.json").write_text("{}")
             names = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz").getnames()
             self.assertIn(".sr/fixtures/a.json", names)
+
+    def test_symlinks_upload_as_links_never_their_targets(self):
+        import io as _io
+        import tarfile as _tf
+        from sr.sandbox import tar_tree
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            Path(out, "secret").write_text("root only")
+            (Path(d) / ".sr").mkdir()
+            (Path(d) / ".sr" / "run.sh").write_text("true\n")
+            os.symlink(Path(out, "secret"), Path(d, "leak"))
+            os.symlink(Path(out, "secret"), Path(d, ".sr", "leak"))
+            tar = _tf.open(fileobj=_io.BytesIO(tar_tree(d, {})), mode="r:gz")
+            self.assertTrue(tar.getmember("leak").issym())
+            self.assertNotIn(".sr/leak", tar.getnames())
+            self.assertNotIn(b"root only", b"".join(tar.extractfile(m).read() for m in tar if m.isfile()))
 
     def test_runs_start_from_setup_state_plus_verifier_edits(self):
         from sr.sandbox import FIRST, RESTORE, SNAPSHOT, manifest, tar_tree
