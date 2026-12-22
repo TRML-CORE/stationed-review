@@ -488,6 +488,21 @@ class ConfigAndPlacement(unittest.TestCase):
         posted, _ = process.select([f], {f["file"]: [hunk]}, config.load(""))
         self.assertFalse(posted[0]["in_diff"])
 
+    def test_verifier_raised_pre_existing_finding_keeps_its_own_lines(self):
+        f = dict(finding(), severity="non_severe", introduced_by_pr=False)
+        orig = (f["start_line"], f["end_line"])
+        hunks = {f["file"]: [(f["end_line"] + 3, f["end_line"] + 6)]}
+        first, _ = process.select([f], hunks, config.load(""))
+        self.assertNotEqual((first[0]["start_line"], first[0]["end_line"]), orig)
+        second, _ = process.select([dict(first[0], severity="severe")], hunks, config.load(""))
+        self.assertEqual((second[0]["start_line"], second[0]["end_line"]), orig)
+        self.assertFalse(second[0]["in_diff"])
+
+    def test_sensitive_paths_ignore_case(self):
+        self.assertEqual(process.sensitive_files(["src/Auth/Login.ts", "src/SessionStore.ts", "src/a.ts"],
+                                                 config.DEFAULTS["sensitive_paths"]),
+                         ["src/Auth/Login.ts", "src/SessionStore.ts"])
+
 class Scratch(unittest.TestCase):
     def test_pr_symlinked_sr_dir_is_replaced(self):
         import shutil
