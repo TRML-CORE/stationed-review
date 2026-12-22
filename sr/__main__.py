@@ -6,12 +6,13 @@
   python -m sr report [--days 30] [--json]
                                      per-repo summary from the store (SR_STORE_URL + SR_STORE_KEY)
   python -m sr outcomes              sync PR outcomes (SR_GITHUB_TOKEN) and run the detectors once
+  python -m sr learn [--repo O/R]    distil stored feedback into learned review rules once
 """
 import argparse
 import json
 import sys
 
-from . import config, detectors, engine, gitctx, outcomes, store
+from . import config, detectors, engine, gitctx, learn, outcomes, store
 from .run import build_context, run_job, validate
 
 
@@ -36,6 +37,9 @@ def main(argv=None):
     rep.add_argument("--days", type=int, default=30)
     rep.add_argument("--json", action="store_true")
     sub.add_parser("outcomes")
+    lrn = sub.add_parser("learn")
+    lrn.add_argument("--repo", action="append", help="limit learning to specific repo(s)")
+    lrn.add_argument("--model", default=None)
     a = p.parse_args(argv)
     if a.cmd == "report":
         st = store.from_env(log=lambda m: print(m, file=sys.stderr))
@@ -46,6 +50,9 @@ def main(argv=None):
         return
     if a.cmd == "outcomes":
         outcomes.cron()
+        return
+    if a.cmd == "learn":
+        learn.cron(repos=a.repo, model=a.model)
         return
     if a.cmd == "job":
         job = json.load(sys.stdin if a.file == "-" else open(a.file))
