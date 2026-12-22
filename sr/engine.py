@@ -572,6 +572,10 @@ def aggregate_votes(cands, vote_maps, total=None):
         if dup_targets:
             counts = Counter(dup_targets)  # first-seen order: the nearest original a majority agrees on
             dup_target = next((t for t in counts if counts[t] > total / 2), None)
+            if dup_target is None:
+                devin_targets = [t for t in dup_targets if re.fullmatch(r"d\d+", t)]
+                if len(devin_targets) > total / 2:
+                    dup_target = Counter(devin_targets).most_common(1)[0][0]
 
         confirmed = [e for e in entries if e["verdict"] == "confirmed"]
         refuted = [e for e in entries if e["verdict"] == "refuted"]

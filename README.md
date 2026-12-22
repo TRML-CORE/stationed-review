@@ -39,3 +39,14 @@ modal deploy modal_app.py                                 # Modal secret `statio
                                                           #   SR_JOB_SECRET + CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_OAUTH_TOKEN_1..n
                                                           # and `stationed-review-store`: SR_STORE_URL + SR_STORE_KEY
 ```
+
+## Eval benchmark (`eval/`)
+
+Isolated replay benchmark (`build` -> `replay` -> `score`):
+
+```sh
+python3 -m eval build --out-dir eval_out                                              # build corpus.jsonl + answer_keys.jsonl (seed: vcdossier-web PRs)
+python3 -m eval replay eval_out/corpus.jsonl --out eval_out/results.jsonl             # replay in frozen 2-commit checkouts (--runner local|modal)
+python3 -m eval score eval_out/results.jsonl --keys eval_out/answer_keys.jsonl \
+  --out-json eval_out/report.json --out-md eval_out/report.md                         # root-cause LLM judge (OpenAI Responses API if OPENAI_API_KEY set, else Claude)
+```

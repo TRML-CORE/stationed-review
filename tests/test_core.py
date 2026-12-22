@@ -822,5 +822,56 @@ class DevinSameBug(unittest.TestCase):
         self.assertNotIn("DEVIN", engine.verify_prompt([cand], {"rules": {}}, cfg))
 
 
+class MergedBaseRegression(unittest.TestCase):
+    def test_merged_pr_falls_back_to_pr_base_sha(self):
+        """Regression for vcdossier-web#247: base_ref already contains head_sha when review starts."""
+        from sr import run
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d, "repo")
+            repo.mkdir()
+
+            def g(*a):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *a], check=True, capture_output=True, text=True
+                ).stdout.strip()
+
+            g("init", "-q", "-b", "release/prod")
+            g("config", "user.email", "t@t")
+            g("config", "user.name", "t")
+            (repo / "app.py").write_text("v = 1\n")
+            (repo / "REVIEW.md").write_text("base rule\n")
+            g("add", ".")
+            g("commit", "-qm", "init")
+            common = g("rev-parse", "HEAD")
+
+            g("checkout", "-qb", "staging")
+            (repo / "app.py").write_text("v = 2\n")
+            (repo / "extra.py").write_text("x = 1\n")
+            (repo / "REVIEW.md").write_text("tampered rule\n")
+            g("add", ".")
+            g("commit", "-qm", "staging changes")
+            head_sha = g("rev-parse", "HEAD")
+
+            g("checkout", "-q", "release/prod")
+            (repo / "prod.txt").write_text("prod\n")
+            g("add", ".")
+            g("commit", "-qm", "prod commit")
+            pre_merge_base = g("rev-parse", "HEAD")
+
+            # PR #247 merges staging into release/prod before Stationed Review fetches.
+            g("merge", "--no-ff", "-qm", "Merge PR #247", "staging")
+            merged_tip = g("rev-parse", "HEAD")
+            g("update-ref", "refs/remotes/origin/release/prod", merged_tip)
+
+            ctx = run.build_context(
+                str(repo), "release/prod", head_sha,
+                {"title": "Release staging", "body": "", "base": {"sha": pre_merge_base}}, {},
+            )
+            self.assertEqual(ctx["base_sha"], common)
+            self.assertEqual(ctx["base_tip"], pre_merge_base)
+            self.assertEqual(sorted(ctx["files"]), ["REVIEW.md", "app.py", "extra.py"])
+            self.assertEqual(ctx["rules"]["REVIEW.md"].strip(), "base rule")
+
+
 if __name__ == "__main__":
     unittest.main()

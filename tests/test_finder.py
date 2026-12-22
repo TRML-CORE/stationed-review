@@ -483,6 +483,11 @@ class SkippedDiffKeepsHumanReview(unittest.TestCase):
                 "--- a/.github/workflows/gen.lock\n+++ b/.github/workflows/gen.lock\n@@ -0,0 +1 @@\n+x\n")
         job = {"repo": "o/r", "number": 3, "head_sha": "a" * 40, "base_ref": "main", "check_run_id": 1,
                "token": "t" * 30}
+        extra = [mock.patch.object(run, "resolve_base", return_value=("main", None))] \
+            if hasattr(run, "resolve_base") else []
+        for p in extra:
+            p.start()
+            self.addCleanup(p.stop)
         with mock.patch.object(run, "fetch"), mock.patch.object(run.gitctx, "show", return_value=""), \
                 mock.patch.object(run, "build_context", return_value={
                     "files": [".github/workflows/gen.lock"], "hunk_diff": "+x\n", "diff": diff,
