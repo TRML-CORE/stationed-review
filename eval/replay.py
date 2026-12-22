@@ -104,7 +104,8 @@ def build_frozen_repo_from_tars(base_tar, head_tar, dest_dir):
     _git(dest, "config", "user.name", "Stationed Eval")
 
     _extract_tar(base_tar, dest)
-    _git(dest, "add", "-A")
+    # -f: the archive holds only tracked files, including ones a .gitignore pattern matches.
+    _git(dest, "add", "-A", "-f")
     _git(dest, "commit", "-q", "--allow-empty", "-m", "base")
     base_commit = _git(dest, "rev-parse", "HEAD").strip()
     _git(dest, "update-ref", "refs/remotes/origin/base", base_commit)
@@ -113,7 +114,7 @@ def build_frozen_repo_from_tars(base_tar, head_tar, dest_dir):
     _extract_tar(head_tar, dest)
     # Rehash every file: tar restores commit mtimes, so a same-size edit with the base's mtime looks unchanged.
     _git(dest, "read-tree", "--empty")
-    _git(dest, "add", "-A")
+    _git(dest, "add", "-A", "-f")
     _git(dest, "commit", "-q", "--allow-empty", "-m", "head")
     head_commit = _git(dest, "rev-parse", "HEAD").strip()
     return base_commit, head_commit
