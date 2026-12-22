@@ -7,8 +7,8 @@ import time
 
 PASS_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
             "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "SR_SANDBOX",
-            "SR_SANDBOX_USER", "SR_SANDBOX_SOCK", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME", "MODAL_TOKEN_ID",
-            "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
+            "SR_SANDBOX_USER", "SR_SANDBOX_SOCK", "SR_SCRATCH", "SR_SANDBOX_IMAGE", "SR_RUN_ID", "SR_HOME",
+            "SR_PROOF", "CODE_PROOF_SKILL", "ELAN_HOME", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_ENVIRONMENT")
 DENY = ["WebFetch", "WebSearch", "Task", "NotebookEdit", "TodoWrite"]
 AGENT_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "agent")
 FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
@@ -26,8 +26,11 @@ def child_env(environ=None):
     return env
 
 
-def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, effort=None, binary="claude"):
+def run(prompt, cwd, tools, schema, model="opus", max_turns=40, timeout=1500, effort=None, binary="claude",
+        extra_env=None):
     env = child_env()
+    if extra_env:
+        env.update(extra_env)
     cmd = [binary, "-p", "--setting-sources", "user", "--output-format", "json", "--model", model, "--max-turns", str(max_turns),
            "--json-schema", json.dumps(schema), "--allowedTools", ",".join(tools),
            "--disallowedTools", ",".join(DENY + ([] if any(t.startswith("Bash") for t in tools) else ["Bash"]))]
