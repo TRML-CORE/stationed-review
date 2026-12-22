@@ -1,4 +1,5 @@
 """Devin Review on the same PR: wait for it, then read what it posted so we only add what it missed."""
+import json
 import time
 
 from .github import GitHubError
@@ -52,3 +53,11 @@ def findings(gh, number):
         title = next((ln.strip("*# 🔴🟡🟢") for ln in (c.get("body") or "").splitlines() if ln.strip()), "")
         out.append({"file": c["path"], "start_line": int(start), "end_line": int(end), "title": title[:200]})
     return out
+
+
+def format_for_prompt(items, cap=40):
+    """JSON-encode Devin findings for fenced prompt inclusion (never raw text)."""
+    rows = [{"id": f"d{i + 1}", "file": e.get("file", ""), "start_line": e.get("start_line"),
+             "end_line": e.get("end_line", e.get("start_line")), "title": e.get("title", "")}
+            for i, e in enumerate((items or [])[:cap])]
+    return json.dumps(rows, ensure_ascii=True)

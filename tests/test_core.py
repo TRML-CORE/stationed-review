@@ -147,6 +147,11 @@ class Process(unittest.TestCase):
         fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
         self.assertEqual((len(fixed), still), (1, []))
 
+    def test_capped_in_diff_finding_keeps_anchor_check(self):
+        p = dict(finding(), fp="p", inline=False, in_diff=True)
+        fixed, still, _ = process.reconcile([p], {"p": "fixed"}, [], anchor_present=lambda p: True)
+        self.assertEqual((fixed, len(still)), ([], 1))
+
     def test_finding_found_again_is_not_fixed(self):
         p = dict(finding(), fp="p", inline=False)
         again = dict(finding(), fp="p")
@@ -190,7 +195,7 @@ class Redact(unittest.TestCase):
 class Config(unittest.TestCase):
     def test_merge_and_bad_values(self):
         cfg = config.load("mode: weird\neffort: deep\nverify: {test: ./scripts/test.sh}\nunknown: 1\n")
-        self.assertEqual(cfg["mode"], "shadow")
+        self.assertEqual(cfg["mode"], "on")
         self.assertEqual(cfg["effort"], "deep")
         self.assertEqual(cfg["verify"]["test"], "./scripts/test.sh")
         self.assertTrue(cfg["verify"]["enabled"])
@@ -234,7 +239,7 @@ class Publish(unittest.TestCase):
     def test_shadow_posts_no_threads(self):
         gh = FakeGH()
         f = dict(finding(), fp="f1", inline=True, verified={"method": "ran", "command": "pytest t.py", "output": "FAILED"})
-        cfg = dict(config.DEFAULTS)
+        cfg = dict(config.DEFAULTS, mode="shadow")
         st = post.publish(gh, 5, "b" * 40, 9, self.result(new=[f]), state.empty(), None, cfg, dict(self.meta))
         names = [c[0] for c in gh.calls]
         self.assertNotIn("review", names)
@@ -460,6 +465,43 @@ class Fixes(unittest.TestCase):
         self.assertEqual(out["fixed"], [])
         self.assertEqual(out["new"], [])
 
+
+class ConfigAndPlacement(unittest.TestCase):
+    def test_bad_limits_and_string_paths_fall_back(self):
+        cfg = config.load("max_nits: lots\nmax_inline: -1\nsensitive_paths: 'secrets/**'\npaths_ignore: 3\n")
+        self.assertEqual((cfg["max_nits"], cfg["max_inline"]), (3, 10))
+        self.assertEqual(cfg["sensitive_paths"], ["secrets/**"])
+        self.assertEqual(cfg["paths_ignore"], config.DEFAULTS["paths_ignore"])
+        self.assertEqual(config.load('max_inline: "0"')["max_inline"], 0)
+        for bad in (".inf", "-0.5", "2.5"):
+            self.assertEqual(config.load(f"max_inline: {bad}")["max_inline"], 10, bad)
+
+    def test_preexisting_severe_in_hunk_counts_as_in_diff(self):
+        f = dict(finding(), severity="severe", introduced_by_pr=False)
+        posted, _ = process.select([f], {f["file"]: [(f["start_line"], f["end_line"] + 5)]}, config.load(""))
+        self.assertTrue(posted[0]["in_diff"])
+        self.assertFalse(posted[0]["inline"])
+
+    def test_summary_only_finding_near_a_hunk_is_outside_the_diff(self):
+        f = dict(finding(), severity="severe", introduced_by_pr=False)
+        hunk = (f["end_line"] + 3, f["end_line"] + 6)
+        posted, _ = process.select([f], {f["file"]: [hunk]}, config.load(""))
+        self.assertFalse(posted[0]["in_diff"])
+
+    def test_verifier_raised_pre_existing_finding_keeps_its_own_lines(self):
+        f = dict(finding(), severity="non_severe", introduced_by_pr=False)
+        orig = (f["start_line"], f["end_line"])
+        hunks = {f["file"]: [(f["end_line"] + 3, f["end_line"] + 6)]}
+        first, _ = process.select([f], hunks, config.load(""))
+        self.assertNotEqual((first[0]["start_line"], first[0]["end_line"]), orig)
+        second, _ = process.select([dict(first[0], severity="severe")], hunks, config.load(""))
+        self.assertEqual((second[0]["start_line"], second[0]["end_line"]), orig)
+        self.assertFalse(second[0]["in_diff"])
+
+    def test_sensitive_paths_ignore_case(self):
+        self.assertEqual(process.sensitive_files(["src/Auth/Login.ts", "src/SessionStore.ts", "src/a.ts"],
+                                                 config.DEFAULTS["sensitive_paths"]),
+                         ["src/Auth/Login.ts", "src/SessionStore.ts"])
 
 class Scratch(unittest.TestCase):
     def test_pr_symlinked_sr_dir_is_replaced(self):
