@@ -95,7 +95,7 @@ def _details_block(lines, findings, run_id, heading):
 
 def summary_body(result, st, meta, sensitive=()):
     open_f = st["findings"]
-    lines = [state.STICKY, "## Stationed Review", clean(result["overview"], 1200) or "_No overview._"]
+    lines = [state.STICKY, "## Stationed Review", clean(result["overview"], 4000) or "_No overview._"]
     human = needs_human_review(sensitive)
     if human:
         lines.append(f"**{human}**")
@@ -131,9 +131,12 @@ def summary_body(result, st, meta, sensitive=()):
                  f"{len(result.get('devin_dupes') or [])} skipped as already posted by Devin Review · "
                  f"commit `{clean(meta['head_sha'][:7], 20)}`</sub>")
     body = "\n\n".join(lines)
-    if len(body) > 55000:
-        body = body[:55000] + "\n\n_Summary truncated; see the check annotations._"
-    return body + "\n" + state.dump(st, limit=65000 - len(body) - 10)
+    # The saved state comes first (losing it forgets open findings); it gets at least 40000 chars.
+    block = state.dump(st, limit=max(40000, 65000 - len(body) - 80))
+    room = min(55000, 65000 - len(block) - 80)
+    if len(body) > room:
+        body = body[:room] + "\n\n_Summary truncated; see the check annotations._"
+    return body + "\n" + block
 
 
 def annotations(findings):

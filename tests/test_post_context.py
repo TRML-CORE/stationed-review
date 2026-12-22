@@ -320,3 +320,31 @@ class ContextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SummarySize(unittest.TestCase):
+    def test_large_sections_never_push_open_findings_out_of_the_state(self):
+        from sr import post, state as sstate
+        findings = [{"fp": f"fp{i:03d}", "file": "a.py", "start_line": i + 1, "end_line": i + 1, "severity": "warning",
+                     "title": "t" * 120, "explanation": "e", "anchor": "x" * 150} for i in range(60)]
+        st = {"v": 1, "mode": "shadow", "last_sha": "a" * 40, "findings": findings, "runs": []}
+        sections = [{"title": f"s{i}", "summary": "y" * 400, "files": [f"f{j}.py" for j in range(12)]}
+                    for i in range(400)]
+        result = {"overview": "o", "sections": sections, "fixed": [], "new": [], "refuted": [], "still_open": []}
+        meta = {"engine": "e", "model": "m", "effort": "standard", "duration_s": 1, "head_sha": "a" * 40, "run_id": "r"}
+        body = post.summary_body(result, st, meta)
+        self.assertLessEqual(len(body), 65536)
+        self.assertEqual(len(sstate.parse(body)["findings"]), 60)
+
+    def test_small_summary_leaves_the_state_more_than_40000_chars(self):
+        from sr import post, state as sstate
+        findings = [{"fp": f"fp{i:03d}", "file": "a.py", "start_line": i + 1, "end_line": i + 1, "severity": "warning",
+                     "title": "t", "explanation": "e" * 600, "trigger": "g" * 250, "suggested_fix": "f" * 300,
+                     "anchor": "x"} for i in range(25)]
+        st = {"v": 1, "mode": "shadow", "last_sha": "a" * 40, "findings": findings, "runs": []}
+        overview = "\n\n".join(f"chunk {i} " + "w" * 400 for i in range(5))
+        result = {"overview": overview, "sections": [], "fixed": [], "new": [], "refuted": [], "still_open": []}
+        meta = {"engine": "e", "model": "m", "effort": "standard", "duration_s": 1, "head_sha": "a" * 40, "run_id": "r"}
+        body = post.summary_body(result, st, meta)
+        self.assertLessEqual(len(body), 65536)
+        self.assertEqual(len(sstate.parse(body)["findings"]), 25)
+        self.assertIn("chunk 4", body)
