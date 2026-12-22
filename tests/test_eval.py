@@ -597,3 +597,22 @@ class ExtractTar(unittest.TestCase):
                         [("a/b", ".."), ("a/b/c", "../../..")]):
             with tempfile.TemporaryDirectory() as d, self.assertRaises(RuntimeError, msg=members):
                 replay._extract_tar(self._tar(members), d)
+
+    def test_frozen_repo_keeps_tracked_files_that_gitignore_matches(self):
+        base = self._tar([(".gitignore", None), ("README.md", None)])
+        head = self._tar([(".gitignore", None), ("README.md", None), ("build/x.py", None)])
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "src").mkdir()
+            import io, tarfile
+            def with_ignore(raw):
+                out = io.BytesIO()
+                with tarfile.open(fileobj=io.BytesIO(raw)) as src, tarfile.open(fileobj=out, mode="w") as dst:
+                    for m in src.getmembers():
+                        data = b"build/\n" if m.name == ".gitignore" else src.extractfile(m).read()
+                        m.size = len(data)
+                        dst.addfile(m, io.BytesIO(data))
+                return out.getvalue()
+            b, h = replay.build_frozen_repo_from_tars(with_ignore(base), with_ignore(head), Path(d, "r"))
+            files = subprocess.run(["git", "-C", str(Path(d, "r")), "diff", "--name-only", b, h],
+                                   capture_output=True, text=True).stdout.split()
+        self.assertEqual(files, ["build/x.py"])
